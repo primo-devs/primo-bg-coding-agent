@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNow } from "@/hooks/use-now";
 import { toast } from "sonner";
 import {
   isPersonalAccessTokenGrantable,
@@ -21,8 +22,8 @@ import {
 } from "@/hooks/use-personal-access-tokens";
 import { useCurrentUserAuthorization } from "@/hooks/use-current-user-authorization";
 import {
-  PERSONAL_ACCESS_TOKEN_PERMISSION_COPY,
   personalAccessTokenPermissionLabel,
+  readOnlyPermissions,
 } from "@/lib/personal-access-token-permissions";
 import { copyToClipboard } from "@/lib/format";
 import { useAuthSession } from "@/lib/auth-session";
@@ -47,35 +48,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  DEFAULT_LIFETIME_DAYS,
+  fitLifetime,
+  lifetimeChoices,
+  lifetimeLabel,
+} from "@/lib/personal-access-token-lifetimes";
 import { PersonalAccessTokenPermissionPicker } from "./personal-access-token-permission-picker";
 import { useSettingsUnsavedChanges } from "./settings-navigation-guard";
-
-const LIFETIME_DAYS = [7, 30, 90, 180, 365] as const;
-const DEFAULT_LIFETIME_DAYS = 30;
 
 interface Draft {
   name: string;
   expiresInDays: number;
   permissions: ReadonlySet<PersonalAccessTokenGrantablePermission>;
-}
-
-/** The lifetimes on offer under a cap: the standard choices within it, and the cap itself. */
-function lifetimeChoices(maxLifetimeDays: number): number[] {
-  const within = LIFETIME_DAYS.filter((days) => days <= maxLifetimeDays);
-  return within.includes(maxLifetimeDays as (typeof LIFETIME_DAYS)[number])
-    ? within
-    : [...within, maxLifetimeDays];
-}
-
-/** `days` when it is on offer; otherwise the longest choice under it, or else the shortest. */
-function fitLifetime(days: number, lifetimes: readonly number[]): number {
-  if (lifetimes.includes(days)) return days;
-  return lifetimes.filter((choice) => choice <= days).at(-1) ?? lifetimes[0] ?? days;
-}
-
-function lifetimeLabel(days: number): string {
-  if (days === 365) return "1 year";
-  return days === 1 ? "1 day" : `${days} days`;
 }
 
 /**
@@ -318,9 +303,7 @@ function TokenForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
-  const readOnly = holdable.filter(
-    (permission) => PERSONAL_ACCESS_TOKEN_PERMISSION_COPY[permission].readOnly
-  );
+  const readOnly = readOnlyPermissions(holdable);
 
   return (
     <form
@@ -420,7 +403,8 @@ function TokenRow({
   expiresAt: number;
   onRevoke: () => void;
 }) {
-  const now = Date.now();
+  // Expiry labels only need minute-level precision.
+  const now = useNow();
   const expired = expiresAt <= now;
   return (
     <li className="rounded-md border border-border bg-card px-4 py-3">

@@ -2,18 +2,21 @@
 set -euo pipefail
 source "$OI_INSTALL_DIR/common.sh"
 export PATH="/opt/openinspect/node/bin:$PATH"
-mkdir -p /opt/openinspect/bin /opt/openinspect/tools /app/opencode-deps /opt/openinspect/code-server
+mkdir -p /opt/openinspect/bin /opt/openinspect/tools /opt/openinspect/code-server
 cp "$OI_BUNDLE/packages/sandbox-images/locks/tools/"package*.json /opt/openinspect/tools/
 cd /opt/openinspect/tools
 npm ci --ignore-scripts --no-audit --no-fund
 # Run only the explicitly reviewed native binary installers. npm's lifecycle defaults differ by substrate.
-node node_modules/opencode-ai/postinstall.mjs
+node node_modules/@opencode/cli/postinstall.mjs
 node node_modules/bun/install.js
+# npm installs every x64 OpenCode variant (glibc, musl, baseline), about 240 MB
+# each. postinstall has already copied or hard-linked the selected one into the
+# launcher's bin, so the platform packages are dead weight.
+rm -rf node_modules/@opencode/cli-*
 for command in opencode bun bunx pnpm; do
   ln -sf "/opt/openinspect/tools/node_modules/.bin/$command" "/usr/local/bin/$command"
 done
-cp "$OI_BUNDLE/packages/sandbox-images/locks/plugins/"package*.json /app/opencode-deps/
-(cd /app/opencode-deps && npm ci --ignore-scripts --no-audit --no-fund)
+ln -sf /opt/openinspect/tools/node_modules/.bin/opencode /opt/openinspect/bin/opencode
 download_dir="$(mktemp -d /tmp/openinspect-tools.XXXXXX)"
 trap 'rm -rf "$download_dir"' EXIT
 download_checked "https://github.com/vercel-labs/agent-browser/releases/download/v$AGENT_BROWSER_VERSION/agent-browser-linux-x64" "$AGENT_BROWSER_SHA256" "$download_dir/agent-browser"
@@ -30,6 +33,12 @@ ln -sf /opt/openinspect/code-server/bin/code-server /opt/openinspect/bin/code-se
 download_checked "https://github.com/tsl0922/ttyd/releases/download/$TTYD_VERSION/ttyd.x86_64" "$TTYD_SHA256" "$download_dir/ttyd"
 install -m 0755 "$download_dir/ttyd" /usr/local/bin/ttyd
 ln -sf /usr/local/bin/ttyd /opt/openinspect/bin/ttyd
+# Agents in every harness run `rg` from their shell tools. Codex's bundled copy
+# (codex-path/rg) is private to Codex and never on the shell's PATH.
+download_checked "https://github.com/BurntSushi/ripgrep/releases/download/$RIPGREP_VERSION/ripgrep-$RIPGREP_VERSION-x86_64-unknown-linux-musl.tar.gz" "$RIPGREP_SHA256" "$download_dir/ripgrep.tar.gz"
+tar -xzf "$download_dir/ripgrep.tar.gz" -C "$download_dir" --strip-components=1 "ripgrep-$RIPGREP_VERSION-x86_64-unknown-linux-musl/rg"
+install -m 0755 "$download_dir/rg" /usr/local/bin/rg
+ln -sf /usr/local/bin/rg /opt/openinspect/bin/rg
 download_checked "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/linux64/chrome-linux64.zip" "$CHROME_SHA256" "$download_dir/chrome.zip"
 mkdir -p /opt/openinspect/chrome
 unzip -q "$download_dir/chrome.zip" -d /opt/openinspect/chrome

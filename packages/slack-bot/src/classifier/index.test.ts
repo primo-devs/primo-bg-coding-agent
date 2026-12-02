@@ -92,7 +92,7 @@ const TEST_ENVIRONMENT: Environment = {
 
 const TEST_ENV = {
   ANTHROPIC_API_KEY: "test-api-key",
-  CLASSIFICATION_MODEL: "claude-haiku-4-5",
+  CLASSIFICATION_MODEL: "claude-haiku-5-5",
 } as Env;
 
 /** The classified repo's fullName, or undefined for null/environment targets. */
@@ -135,7 +135,7 @@ describe("RepoClassifier", () => {
         provider: "anthropic",
         baseUrl: "https://api.anthropic.com",
         apiKey: "test-api-key",
-        model: "claude-haiku-4-5",
+        model: "claude-haiku-5-5",
       },
       expect.stringContaining("fix the web app")
     );
@@ -354,6 +354,33 @@ describe("RepoClassifier", () => {
   });
 
   describe("routing rules", () => {
+    it("routes to No repository before channel association or the LLM", async () => {
+      mockGetRoutingRules.mockResolvedValue([
+        { keyword: "notion", target: "none", targetType: "none" },
+      ]);
+      const result = await createClassifier(TEST_ENV).classify("notion task", {
+        teamId: "team-a",
+        channelId: "C1",
+        userId: "U123",
+      });
+      expect(result.target).toEqual({ kind: "none" });
+      expect(result.needsClarification).toBe(false);
+      expect(mockMessagesCreate).not.toHaveBeenCalled();
+    });
+
+    it("asks when rules match both No repository and a repository", async () => {
+      mockGetRoutingRules.mockResolvedValue([
+        { keyword: "notion", target: "none", targetType: "none" },
+        { keyword: "frontend", target: "acme/web" },
+      ]);
+      const result = await createClassifier(TEST_ENV).classify("notion frontend");
+      expect(result.target).toBeNull();
+      expect(result.needsClarification).toBe(true);
+      expect(result.alternatives).toEqual(
+        expect.arrayContaining([{ kind: "none" }, expect.objectContaining({ kind: "repository" })])
+      );
+      expect(mockMessagesCreate).not.toHaveBeenCalled();
+    });
     it("routes deterministically when a keyword matches, without calling the LLM", async () => {
       mockGetAvailableRepos.mockResolvedValue([TEST_REPOS[1]]);
       mockGetRoutingRules.mockResolvedValue([
@@ -1214,7 +1241,7 @@ describe("RepoClassifier", () => {
       },
       {
         binding: "ANTHROPIC_API_KEY",
-        model: "claude-haiku-4-5",
+        model: "claude-haiku-5-5",
         overrides: { ANTHROPIC_API_KEY: undefined },
       },
       {

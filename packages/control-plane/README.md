@@ -295,19 +295,19 @@ request-lifetime durability window and makes retries safe across all providers.
 
 ### Automations
 
-| Endpoint                          | Method | Description                                                             |
-| --------------------------------- | ------ | ----------------------------------------------------------------------- |
-| `/automations`                    | GET    | List automations                                                        |
-| `/automations`                    | POST   | Create automation                                                       |
-| `/automations/:id`                | GET    | Get automation                                                          |
-| `/automations/:id`                | PUT    | Update automation                                                       |
-| `/automations/:id`                | DELETE | Soft-delete automation                                                  |
-| `/automations/:id/pause`          | POST   | Pause (stop firing)                                                     |
-| `/automations/:id/resume`         | POST   | Resume; resets the failure counter                                      |
-| `/automations/:id/trigger`        | POST   | Fire now → `201 {invocationId, runs}`, `409` if an invocation is active |
-| `/automations/:id/invocations`    | GET    | Run history: one entry per firing, with child runs                      |
-| `/automations/:id/runs/:runId`    | GET    | Get one run                                                             |
-| `/automations/:id/regenerate-key` | POST   | Rotate a webhook automation's API key                                   |
+| Endpoint                          | Method | Description                                                              |
+| --------------------------------- | ------ | ------------------------------------------------------------------------ |
+| `/automations`                    | GET    | List automations                                                         |
+| `/automations`                    | POST   | Create automation                                                        |
+| `/automations/:id`                | GET    | Get automation                                                           |
+| `/automations/:id`                | PUT    | Update automation                                                        |
+| `/automations/:id`                | DELETE | Soft-delete automation                                                   |
+| `/automations/:id/pause`          | POST   | Pause (stop firing)                                                      |
+| `/automations/:id/resume`         | POST   | Resume; resets the failure counter                                       |
+| `/automations/:id/trigger`        | POST   | Fire now → `201 {invocationId, runs}`, `409` at the concurrent run limit |
+| `/automations/:id/invocations`    | GET    | Run history: one entry per firing, with child runs                       |
+| `/automations/:id/runs/:runId`    | GET    | Get one run                                                              |
+| `/automations/:id/regenerate-key` | POST   | Rotate a webhook automation's API key                                    |
 
 An automation targets repositories (`repositories: [{repoOwner, repoName, baseBranch?}]`) and/or
 environments (`environmentIds: ["env_…"]`) — up to 10 combined; multi-target selections require a
@@ -327,6 +327,27 @@ mix), or `skipped` (all skipped).
 A scheduled automation's `maxRetries` (0–5, default 0) lets a run whose launch fails before its
 prompt is sent wait as `retrying` and relaunch in place, with exponential backoff; manual and event
 runs are never retried.
+
+A schedule automation's `maxConcurrentRuns` (1–10, default 1) bounds how many of its scheduled and
+manual invocations may have an active run at once. It counts invocations, not runs, so a fan-out
+firing holds one slot; a firing at the bound is skipped (schedule) or rejected with `409` (manual).
+One-shots and other trigger types keep the default.
+
+A `github_event` automation's `cancelInProgress` (default `false`) turns a blocked firing into a
+replacement. Every keyed event firing of such an automation asks for the supersede, so a run that
+became active after the overlap pre-check is replaced too. Once the new firing is authorized,
+`insertInvocationGuarded` marks the automation's active runs for its concurrency key `skipped` with
+`skip_reason = 'superseded'` in the same batch as the insert, under the same team-grants guard and
+only while the firing's `trigger_key` is unused. After the batch commits, their sessions are
+cancelled (best effort). A launch whose run stops running before its session exists creates none
+(`setRunExecutionDeadline` is status-guarded), and one that stops while the session is created sends
+that session one best-effort cancel instead of its first prompt (`isRunActiveForSession`), logging
+`scheduler.launch_stopped_run_ended`. Other trigger types reject it.
+
+A `github_event` automation on `pull_request.opened`, `.synchronize` or `.ready_for_review` may set
+`commitStatusContext`. Its firings record the event's head SHA in the invocation's
+`trigger_metadata`, and each run posts a commit status there through the GitHub App: `pending` once
+it starts, `success` or `failure` from the run-complete callback or the recovery sweep.
 
 #### Webhook triggers
 
@@ -400,12 +421,48 @@ is revoked too. One issued after it is not: only suspension stops a member issui
 keeps issuing through every pass, it answers `409 revoke_all_incomplete` with the count revoked;
 suspend the member and revoke again.
 
-The policy (`enabled`, `maxLifetimeDays`, `allowedPermissions`) is checked at authentication, so it
-applies to existing tokens at once: disabled refuses every token with `401`, a lower lifetime cap
-ends tokens older than it, and a permission ceiling narrows every grant. A ceiling that allows a
-permission must also allow its prerequisites (`skills.manage` needs `skills.read`), or the update is
-refused with `400 permission_prerequisite_missing`. A policy change writes
+The policy (`enabled`, `mcpEnabled`, `oauthEnabled`, `oauthClientIds`, `maxLifetimeDays`,
+`allowedPermissions`) is checked at authentication, so it applies to existing tokens at once:
+disabled refuses every token with `401`, OAuth sign-in turned off refuses every token issued through
+it, as does taking its client off `oauthClientIds`, a lower lifetime cap ends tokens older than it,
+and a permission ceiling narrows every grant. `oauthClientIds` lists the client ID metadata document
+URLs that may sign in (null: Claude's apps); like `mcpEnabled` and `oauthEnabled`, a write that
+omits it keeps the stored value. Sign-in is on while `oauthEnabled` or `mcpEnabled` is, since MCP
+clients sign in with it. A ceiling that allows a permission must also allow its prerequisites
+(`skills.manage` needs `skills.read`), or the update is refused with
+`400 permission_prerequisite_missing`. A policy change writes
 `workspace.personal_access_token_policy_updated` in the same transaction as the change.
+
+### OAuth sign-in
+
+The web app's origin is the issuer. It serves `/.well-known/oauth-authorization-server`, the consent
+page at `/oauth/authorize`, and `/oauth/token`, each backed by a route here:
+
+| Endpoint                                        | Method | Auth                 | Description                                                 |
+| ----------------------------------------------- | ------ | -------------------- | ----------------------------------------------------------- |
+| `/.well-known/oauth-protected-resource/mcp`     | GET    | public               | RFC 9728 metadata for `/mcp`; `404` while sign-in is off    |
+| `/internal/oauth/authorization-server-metadata` | GET    | `web` service        | RFC 8414 metadata the web app publishes; `404` while off    |
+| `/internal/oauth/token`                         | POST   | `web` service        | Exchange a code for a token (the web app forwards the form) |
+| `/oauth/authorize/check`                        | POST   | browser, active self | What the consent page shows for an authorization request    |
+| `/oauth/authorize/approve`                      | POST   | browser, active self | Record the member's approval as a code → `{ redirectUrl }`  |
+
+Sign-in is available only with both `WEB_APP_URL` (the issuer) and `WORKER_URL` (the MCP server is
+`<WORKER_URL>/mcp`), and while the policy has tokens on and either OAuth sign-in or MCP clients on;
+the protected resource metadata is served only while MCP clients are on. Clients are identified by
+client ID metadata documents from the policy's `oauthClientIds`; only listed documents are fetched,
+without redirects, capped at 5 KiB and 5 seconds. Codes use PKCE S256 and are held as hashes in
+`oauth_authorization_codes` for five minutes, single-use, with a replay revoking what the code
+issued. The access token is a personal access token whose row records `oauth_client_id`; there is no
+refresh token and no revocation endpoint. `resource` is checked but not bound to the token, which
+works on every route that accepts tokens. A step-up challenge from `/mcp` marks the challenged token
+(`oauth_step_up_requested_at`); the client's next sign-in within `STEP_UP_REPLACEMENT_WINDOW_MS`
+whose approved grant writes replaces that token if it is the only one of the client's challenged in
+the window (none if several were), and approval is refused with `409 oauth_replacement_changed` if
+it no longer matches what the page showed. Issuing also deletes the client's expired tokens, only if
+the new token is inserted, and they do not count against the cap. Every issuance rule is checked at
+approve (the same rules and codes as `POST /personal-access-tokens`); the exchange answers RFC 6749
+errors (`invalid_grant`, `invalid_target`, `unsupported_grant_type`, `invalid_request`). See
+[OAuth sign-in for MCP clients](../../docs/AUTH.md#oauth-sign-in-for-mcp-clients).
 
 ### Audit Events
 
@@ -503,10 +560,11 @@ the image build.
 
 ### Deploy
 
-Deployment is managed via Terraform. See [terraform/README.md](../../terraform/README.md) for
-details.
-
-All secrets and environment variables are configured through Terraform's `terraform.tfvars` file.
+Terraform provisions the Worker script and its resources (D1, KV, R2, Queues); the Cloudflare deploy
+(`scripts/cloudflare-deploy/deploy.mjs`) uploads the code with Wrangler, applies D1 and Durable
+Object migrations, and sets the Worker's variables and secrets from environment variables. See
+[terraform/README.md](../../terraform/README.md) and
+[docs/GETTING_STARTED.md](../../docs/GETTING_STARTED.md) for details.
 
 ## SQLite Schema
 
@@ -587,8 +645,9 @@ Personal access tokens:
   cleartext `display_prefix`, `expires_at` (required), and minute-resolution `last_used_at`.
   Deleting the owner deletes their tokens.
 - `personal_access_token_permissions`: a token's grant, one row per RBAC permission.
-- `workspace_personal_access_token_policy`: the single policy row (`enabled`, `max_lifetime_days`,
-  `allowed_permissions_json`, `revision`); a `NULL` limit means the system's own.
+- `workspace_personal_access_token_policy`: the single API policy row (`enabled`, `mcp_enabled`,
+  `oauth_enabled`, `oauth_client_ids_json`, `max_lifetime_days`, `allowed_permissions_json`,
+  `revision`); a `NULL` limit means the system's own.
 
 ## Browser Authentication
 
@@ -602,7 +661,7 @@ context contains only the browser-session and signed-channel evidence. Provider-
 authorities resolve linked accounts on demand for workflows such as GitHub SCM enrichment; linked
 accounts do not participate in browser-session authentication.
 
-Terraform configures `WEB_APP_URL`, provider credentials, admission allowlists, and
+The Cloudflare deploy configures `WEB_APP_URL`, provider credentials, admission allowlists, and
 `BROWSER_AUTH_SECRET` on this worker. `WEB_APP_URL` must be the exact browser-visible HTTPS origin,
 except that an HTTP loopback origin is accepted for local development.
 
@@ -782,14 +841,34 @@ Two independent checks bound what a token can do, and both must pass:
 Routes that accept tokens today are the ones the MCP server's tools use. `router.policy.test.ts`
 pins this list, so adding to it is a visible change:
 
-- reading sessions: `GET /sessions` and `/sessions/:id/{events,messages,diff}`
+- reading sessions: `GET /sessions` and `/sessions/:id{,/events,/messages,/diff}`
+- creating a session (`POST /sessions`) and prompting one (`POST /sessions/:id/prompt`)
+- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive}` and
+  `PATCH /sessions/:id/title`
+- reading child sessions: `GET /sessions/:id/children` and `/sessions/:id/children/:childId`
 - reading automations: `GET /automations` and `/automations/:id{,/invocations,/runs/:runId}`
 - reading skills: `GET /skills` and `/skills/:id`
 - creating an automation (`POST /automations`) and triggering one (`POST /automations/:id/trigger`)
 - skill import and re-import, with their previews
 - reading one file of a session diff: `GET /sessions/:id/diff/:revisionId/files/:fileId`
 
-Two rules reach past route admission:
+#### Hosted MCP server
+
+`/mcp` serves the MCP tools (`src/mcp-tools/`) over Streamable HTTP, statelessly: each request gets
+a fresh MCP server, nothing is kept between requests, and `GET` and `DELETE` answer `405`. One
+request is one message: JSON-RPC batches and `subscriptions/listen` are refused. The route is
+handler-authenticated and grants nothing itself. It answers `404` while the API policy's
+`mcp_enabled` is off, refuses a browser `Origin` whose hostname is not that of `WEB_APP_URL` or
+`WORKER_URL`, and requires a live personal access token (a `401` with a `Bearer` challenge
+otherwise, and also when a service signature is present). While [OAuth sign-in](#oauth-sign-in) is
+available the challenge carries `resource_metadata` and the read-only `scope`, and a tool call by a
+token issued through sign-in that lacks a permission the tool needs, which its owner could grant,
+answers `403` with `error="insufficient_scope"` and the full scope set instead of running. Each tool
+call is then a request to this same app, made in-process with the same bearer token, so the route it
+reaches admits, narrows, and audits it exactly as a direct API call. Tool arguments are never
+logged. The local stdio server in `packages/mcp-server` registers the same tools and is deprecated.
+
+Five rules reach past route admission:
 
 - **A manual run stays within the token's grant.** The trigger route passes the admitted permissions
   to the scheduler as a ceiling, and the execution check requires `sessions.create`, and
@@ -799,10 +878,42 @@ Two rules reach past route admission:
 - **A token's `skills.manage` needs `skills.read`.** Every token route that manages skills answers
   with skill or repository content, so issuing refuses `skills.manage` without `skills.read`
   (`permission_prerequisite_missing`), and narrowing drops a `skills.manage` whose `skills.read` did
-  not survive (`PERSONAL_ACCESS_TOKEN_GRANT_PREREQUISITES` in shared).
+  not survive (`PERSONAL_ACCESS_TOKEN_GRANT_PREREQUISITES` in shared). `sessions.collaborate` and
+  `sessions.lifecycle` need `sessions.read` the same way: both are admitted only past a session's
+  read check, so without it a token could act on workspace sessions but not on team-owned or private
+  ones, nor on any session under enforced teams.
+- **A token never reads sandbox URLs.** `GET /sessions/:id` strips the editor, terminal, and tunnel
+  URLs from a token's snapshot whatever it was granted, as it does for a reader without
+  `sessions.sandbox_access`. `sandbox-access` and `tunnel-urls` refuse tokens, and the snapshot must
+  not reopen them. Its `capabilities` likewise report only reading, collaborating, and lifecycle for
+  a token, since the sandbox, deletion, and sharing routes refuse tokens. This bounds what a token
+  reads, not what a prompt can have the agent do in the sandbox.
+- **A token reaches its owner's personal memory only through its grant.** The memory policy judges
+  personal memory on the owner's own authorization, which it loads itself, so a token-created
+  session includes it only when the token holds `memories.manage_own`.
 
-Editing, pausing, or deleting automations, bulk skill import, and every session mutation, secret,
-and setting refuse tokens.
+A token-created session and its prompts are attributed to the token's owner as if they came from the
+browser (`spawnSource = "user"`, the owner as participant), and creation keeps every handler check:
+team membership (`not_member`) and the narrowed `repositories.use` / `environments.use` target
+checks. Some things differ from the browser:
+
+- A token's prompt is not eligible for the owner's personal MCP servers, and may not reference
+  attachments, which no token route can upload.
+- A token-created session resolves provider auth as unattended, so the workspace's provider setting
+  for automated use applies; a token cannot show that a person is present. A token may not send
+  `providerSelections`, since an explicit selection is resolved before that setting.
+- GitHub credentials are resolved from the stored user record, as for any non-browser principal.
+
+Editing, pausing, or deleting automations, bulk skill import, every other session mutation
+(deletion, bulk archive, the cost limit, pull request creation, attachments, spawning, cancelling,
+or prompting children, visibility, and collaborators), the session websocket, secrets, and settings
+refuse tokens.
+
+The child routes also admit the parent session's sandbox token, which skips the permission checks. A
+bearer shaped like a personal access token (`oi_pat_…`) is always authenticated as one, before the
+sandbox fallback is considered, and a rejected one is refused there rather than retried as a sandbox
+token. A token is therefore never admitted as a sandbox, even if its value were a sandbox's
+credential.
 
 The owner's workspace role still decides visibility within a granted permission. For example, an
 administrator's token that holds `sessions.read` sees the sessions the administrator sees.
@@ -835,7 +946,7 @@ provider, user-identity, and snapshot boundaries, see
 
 ### Configuration
 
-All secrets are configured via Terraform. Required secrets include:
+All secrets are configured by the Cloudflare deploy. Required secrets include:
 
 - `GITHUB_APP_ID` - GitHub App ID
 - `GITHUB_APP_PRIVATE_KEY` - GitHub App private key (PKCS#8 format)
@@ -846,8 +957,9 @@ All secrets are configured via Terraform. Required secrets include:
 Optional variables:
 
 - `provider_accounts_encryption_key` - Existing Base64 AES-256-GCM key override for provider account
-  credentials. When blank, Terraform generates a key and persists it in state. In both cases,
-  Terraform supplies the required `PROVIDER_ACCOUNTS_ENCRYPTION_KEY` Worker secret binding.
+  credentials. When blank, Terraform generates a key and persists it in state. In both cases, the
+  deploy binds the value as the required `PROVIDER_ACCOUNTS_ENCRYPTION_KEY` Worker secret (see
+  `generated_worker_secrets` in the Terraform outputs).
 
 - `SCM_PROVIDER` - Source control provider for this deployment (`github`, `bitbucket`, or `gitlab`,
   default: `github`). `bitbucket` returns explicit `501 Not Implemented` responses until
@@ -859,7 +971,7 @@ Optional variables:
   `GET /repos` lists projects within the group instead of all projects the token has access to.
 
 See
-[terraform/environments/production/terraform.tfvars.example](../../terraform/environments/production/terraform.tfvars.example)
+[scripts/cloudflare-deploy/deploy.env.example](../../scripts/cloudflare-deploy/deploy.env.example)
 for the complete list.
 
 ### Deployment Recommendations

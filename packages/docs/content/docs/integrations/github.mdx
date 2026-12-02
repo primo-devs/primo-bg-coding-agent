@@ -21,7 +21,7 @@ relatedCode:
 
 The GitHub bot reviews new pull requests and pull requests you request it on, answers when you mention it in a PR, and can feed review feedback back into the session that created the PR.
 
-This page covers day-to-day use and the settings a team owner manages. Installing the GitHub App and deploying the bot worker is operator work; see [Getting started](https://github.com/ColeMurray/background-agents/blob/main/docs/GETTING_STARTED.md) in the repository.
+This page covers day-to-day use and the settings a team owner manages. Installing the GitHub App and deploying the bot worker is operator work; see [Getting started](https://github.com/open-inspect/background-agents/blob/main/docs/GETTING_STARTED.md) in the repository.
 
 ## Quick start
 
@@ -78,6 +78,8 @@ flowchart TB
 
 **What it posts.** A general review comment, an approval, a request for changes, or inline review comments, depending on what the agent finds.
 
+**Replacing an earlier review.** When a review request or auto-review starts a new review of a PR, OpenInspect attempts to cancel that PR's previous review. Cancellation is best effort, so both reviews can run for a while: the earlier one may finish a turn it had already started, and if the cancel fails the new review still runs and the cancel is retried on the PR's next review. Mentions are independent and are never cancelled by a review.
+
 ## @mention actions
 
 **Conversation comments.** Mention the bot in a PR conversation comment to ask for analysis, a follow-up answer, or a GitHub reply. The mention is stripped and the rest of the comment becomes the prompt.
@@ -92,7 +94,7 @@ flowchart TB
 @my-app[bot] !model openai/gpt-5.6-sol !reasoning high investigate the flaky test
 ```
 
-The flags work like Slack's: each accepts a space or a colon before the value (`!model:anthropic/claude-sonnet-4-6`, `!reasoning:max`), and all flags must appear together at the start of the request, right after the mention. Models must be enabled under Settings › Models, and the reasoning value must be supported by the model. A model flag without `!reasoning` keeps the configured effort when the new model supports it. If a flag is invalid, the bot replies on the PR and does not start a session. Auto-reviews and review requests always use the configured model.
+The flags work like Slack's: each accepts a space or a colon before the value (`!model:anthropic/claude-sonnet-5-5`, `!reasoning:max`), and all flags must appear together at the start of the request, right after the mention. Models must be enabled under Settings › Models, and the reasoning value must be supported by the model. A model flag without `!reasoning` keeps the configured effort when the new model supports it. If a flag is invalid, the bot replies on the PR and does not start a session. Auto-reviews and review requests always use the configured model.
 
 If the configured **Agent harness** cannot run the resolved model, the bot replies on the PR and creates no session instead of switching to OpenCode. Retry a mention with a compatible `!model`, update the default model, or change the GitHub integration harness.
 

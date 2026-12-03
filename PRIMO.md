@@ -14,9 +14,8 @@ growing the drift.
    workflow), put it there.
 3. **One-line hooks.** When you must touch an upstream file, do it in a single line (import + call)
    that delegates to a file of ours.
-4. **Configuration through variables.** If upstream hardcodes something we need to parameterize, add
-   a Terraform variable and keep the default equal to upstream's value — that way the change is
-   nominal, not semantic.
+4. **Configuration through variables.** Keep upstream defaults in shared deployment code and supply
+   Primo settings through the production workflow.
 
 ## Inventory of changes
 
@@ -42,13 +41,9 @@ growing the drift.
   default runtime and resources; CPU and memory come from sandbox settings only.
 - **`packages/slack-bot/src/classifier/index.ts`** — 2 lines: imports
   `PRIMO_CLASSIFIER_INSTRUCTIONS` and appends it to the Slack classifier prompt.
-- **`terraform/environments/production/primo-overrides.tf`** — owns the Primo Slack model variables
-  and maps them to named Worker binding overrides.
-- **`terraform/environments/production/workers-slack.tf`** — one line passes the Primo override map
-  to the Worker module. The upstream `DEFAULT_MODEL` and `CLASSIFICATION_MODEL` binding declarations
-  stay unchanged.
-- **`terraform/modules/cloudflare-worker/`** — supports optional plain-text binding overrides by
-  name so fork-specific values do not have to replace upstream declarations.
+- **`.github/workflows/deploy-cloudflare.yml`** — supplies Primo's Slack settings for production.
+- **`scripts/cloudflare-deploy/config.mjs`** — validates those settings and writes the bindings and
+  classifier credentials into the Slack Worker's Wrangler configuration.
 
 ### Lockfiles and misc
 
@@ -87,15 +82,14 @@ def apply_primo_overlay(image):
 
 ### Parameterize a value that upstream has hardcoded
 
-Standard pattern:
+Set an existing deployment variable in the production GitHub Environment. If a binding needs a new
+variable, read it in `scripts/cloudflare-deploy/config.mjs`, document it in
+`scripts/cloudflare-deploy/deploy.env.example`, and pass it from the deployment workflow.
 
-1. Add `variable "foo"` in `terraform/environments/production/primo-overrides.tf`.
-2. Add the upstream binding name and `var.foo` to `local.primo_slack_plain_text_binding_overrides`.
-3. Leave the upstream binding declaration unchanged. The Worker module applies the override by
-   binding name.
-
-Real example: `slack_default_model` overrides `DEFAULT_MODEL` without changing the corresponding
-line in `workers-slack.tf`.
+Production defaults to `openai/gpt-5.5` for Slack sessions and `claude-haiku-4-5` for Slack
+classification, and enables the PR instruction. The corresponding GitHub variables are
+`SLACK_BOT_DEFAULT_MODEL`, `SLACK_CLASSIFICATION_MODEL`, and
+`SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED`.
 
 ### Add a workflow of our own
 
@@ -104,7 +98,7 @@ Drop a new file under `.github/workflows/<name>.yml`. Never modify `ci.yml`, `te
 
 ### Modify control-plane / bots / web / etc. code
 
-For small behavior tweaks (constants, defaults), use the Terraform-variable pattern described above.
+For small behavior tweaks (constants, defaults), use the deployment variables described above.
 
 For bigger changes (custom features, business logic), evaluate **before touching**:
 

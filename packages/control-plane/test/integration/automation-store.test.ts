@@ -1,3 +1,4 @@
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect, beforeEach } from "vitest";
 import { env } from "cloudflare:test";
 import { sqlDatabase } from "./helpers";
@@ -28,7 +29,7 @@ function makeAutomation(overrides?: Partial<AutomationRow>): AutomationRow {
     schedule_once_at: null,
     schedule_tz: "UTC",
     harness: "opencode",
-    model: "anthropic/claude-sonnet-4-6",
+    model: TEST_MODELS.default,
     reasoning_effort: null,
     enabled: 1,
     next_run_at: now + 86400000,
@@ -157,6 +158,30 @@ describe("AutomationStore (D1 integration)", () => {
       expect(await store.getEnvironmentsForAutomation("auto-env")).toEqual([]);
     });
 
+    it("round-trips the sandbox timeout override, including clearing it", async () => {
+      const store = new AutomationStore(env.DB);
+      await store.create(makeAutomation({ id: "auto-timeout" }));
+      expect((await store.getById("auto-timeout"))!.sandbox_timeout_ms).toBeNull();
+
+      await store.create(makeAutomation({ id: "auto-timeout-set", sandbox_timeout_ms: 1_800_000 }));
+      const created = await store.getById("auto-timeout-set");
+      expect(created!.sandbox_timeout_ms).toBe(1_800_000);
+      expect(toAutomation(created!, [], [], []).sandboxTimeoutMs).toBe(1_800_000);
+
+      const raised = await store.update("auto-timeout-set", { sandbox_timeout_ms: 14_400_000 });
+      expect(raised!.sandbox_timeout_ms).toBe(14_400_000);
+      const cleared = await store.update("auto-timeout-set", { sandbox_timeout_ms: null });
+      expect(cleared!.sandbox_timeout_ms).toBeNull();
+      expect(toAutomation(cleared!, [], [], []).sandboxTimeoutMs).toBeNull();
+    });
+
+    it("rejects a sandbox timeout override outside the column bounds", async () => {
+      const store = new AutomationStore(env.DB);
+      await expect(
+        store.create(makeAutomation({ id: "auto-timeout-bad", sandbox_timeout_ms: 60_000 }))
+      ).rejects.toThrow();
+    });
+
     it("returns null for nonexistent automation", async () => {
       const store = new AutomationStore(env.DB);
       const result = await store.getById("nonexistent");
@@ -171,14 +196,14 @@ describe("AutomationStore (D1 integration)", () => {
         name: "Updated Name",
         instructions: "Updated instructions",
         schedule_cron: "0 10 * * *",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
       });
 
       expect(updated).not.toBeNull();
       expect(updated!.name).toBe("Updated Name");
       expect(updated!.instructions).toBe("Updated instructions");
       expect(updated!.schedule_cron).toBe("0 10 * * *");
-      expect(updated!.model).toBe("anthropic/claude-haiku-4-5");
+      expect(updated!.model).toBe(TEST_MODELS.default);
     });
 
     it("advanceNextRunAt only moves the schedule forward", async () => {
@@ -610,7 +635,7 @@ describe("AutomationStore (D1 integration)", () => {
         title: "Auto Session Title",
         repoOwner: "acme",
         repoName: "web-app",
-        model: "anthropic/claude-sonnet-4-6",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "completed",
@@ -753,6 +778,21 @@ describe("AutomationStore (D1 integration)", () => {
       );
 
       expect(await store.setRunExecutionDeadline("run-done", now + 600_000)).toBe(false);
+    });
+
+    it("reports a claimed run active for its own session only while it is running", async () => {
+      const store = new AutomationStore(env.DB);
+      const now = Date.now();
+      await store.create(makeAutomation({ id: "auto-rec8" }));
+      await seedRun(makeRun("auto-rec8", { id: "run-live", status: "starting", created_at: now }));
+
+      await store.claimRunSession("run-live", "sess-live", now, now + 60_000);
+      expect(await store.isRunActiveForSession("run-live", "sess-live")).toBe(true);
+      expect(await store.isRunActiveForSession("run-live", "sess-other")).toBe(false);
+
+      await store.updateRun("run-live", { status: "skipped", completed_at: now });
+      expect(await store.isRunActiveForSession("run-live", "sess-live")).toBe(false);
+      expect(await store.setRunExecutionDeadline("run-live", now + 600_000)).toBe(false);
     });
 
     // A pre-0079 worker can claim a run after the migration's backfill and

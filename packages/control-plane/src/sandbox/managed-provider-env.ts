@@ -3,6 +3,7 @@ import {
   type SessionProviderAuthMode,
   type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
+import { getModelProvider } from "@open-inspect/shared/model-providers";
 import type { HarnessId } from "@open-inspect/shared/harnesses";
 
 const CONTROL_PLANE_OAUTH_KEYS = new Set([
@@ -19,6 +20,13 @@ const CONTROL_PLANE_OAUTH_KEYS = new Set([
   "CLAUDE_CODE_OAUTH_TOKEN",
 ]);
 
+/**
+ * A user-supplied provider API key removed for managed auth stays reachable under this prefix, so
+ * an application the sandbox runs can still be given it while the harness never sees the name it
+ * would treat as a competing credential.
+ */
+export const WITHHELD_PROVIDER_API_KEY_PREFIX = "OPENINSPECT_USER_";
+
 interface ManagedProviderEnvOptions {
   harness?: HarnessId;
   exposedSecrets: Record<string, string>;
@@ -28,8 +36,15 @@ interface ManagedProviderEnvOptions {
 
 type LegacyManagedProviderEnvOptions = Omit<ManagedProviderEnvOptions, "providerAuthModes">;
 
+/** The env var carrying a catalog provider's API key. */
+function catalogApiKeyEnvVar(provider: SubscriptionProviderId): string {
+  const envVar = getModelProvider(provider)?.apiKey?.fields.find((field) => field.envVar)?.envVar;
+  if (!envVar) throw new Error(`Catalog provider ${provider} has no API key env var`);
+  return envVar;
+}
+
+/** Provider-specific managed-auth details; the API key env var comes from the catalog. */
 interface ProviderEnvConfig {
-  apiKey: string;
   marker: string;
   /** Legacy scoped-OAuth refresh token key; absent for providers that never had one. */
   legacyRefreshToken: string | null;
@@ -47,29 +62,35 @@ interface ProviderEnvConfig {
   apiKeyVisibleInEnv: boolean;
 }
 
-const PROVIDER_ENV = {
+const PROVIDER_ENV_LOCAL = {
   openai: {
-    apiKey: "OPENAI_API_KEY",
     marker: "OPENAI_OAUTH_MANAGED",
     legacyRefreshToken: "OPENAI_OAUTH_REFRESH_TOKEN",
     strip: [],
     apiKeyVisibleInEnv: true,
   },
   xai: {
-    apiKey: "XAI_API_KEY",
     marker: "XAI_OAUTH_MANAGED",
     legacyRefreshToken: "XAI_OAUTH_REFRESH_TOKEN",
     strip: [],
     apiKeyVisibleInEnv: true,
   },
   anthropic: {
-    apiKey: "ANTHROPIC_API_KEY",
     marker: "ANTHROPIC_OAUTH_MANAGED",
     legacyRefreshToken: null,
     strip: ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
     apiKeyVisibleInEnv: false,
   },
 } as const satisfies Record<SubscriptionProviderId, ProviderEnvConfig>;
+
+const PROVIDER_ENV = Object.fromEntries(
+  SUBSCRIPTION_PROVIDER_IDS.map((provider) => [
+    provider,
+    { ...PROVIDER_ENV_LOCAL[provider], apiKey: catalogApiKeyEnvVar(provider) },
+  ])
+) as {
+  [P in SubscriptionProviderId]: (typeof PROVIDER_ENV_LOCAL)[P] & { apiKey: string };
+};
 
 const PROVIDER_AUTH_ERROR = {
   openai:
@@ -129,7 +150,12 @@ export function prepareManagedProviderEnv({
         config.legacyRefreshToken !== null &&
         Boolean(brokerSecrets[config.legacyRefreshToken]));
     if (managed) {
+      const withheldApiKey = env[config.apiKey];
       delete env[config.apiKey];
+      if (withheldApiKey) {
+        // A secret the user stored under the prefixed name is their explicit choice and wins.
+        env[`${WITHHELD_PROVIDER_API_KEY_PREFIX}${config.apiKey}`] ??= withheldApiKey;
+      }
       for (const key of config.strip) delete env[key];
       for (const key of Object.keys(env)) {
         if (key.startsWith("CLAUDE_CODE_OAUTH_") && provider === "anthropic") delete env[key];

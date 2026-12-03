@@ -272,9 +272,15 @@ fix instead.
 ## Operational notes
 
 - **Cost.** The Claude harness reports the SDK's client-side cost estimate per turn (running total
-  at turn end minus the total at turn start, reset when the agent process restarts). Under a
-  subscription it is informational, but the session spend limit still applies to it as configured.
+  at turn end minus the total at turn start). A resumed agent process restores the running total, so
+  a reconnect keeps counting from the last turn. After a sandbox restart the restored total is not
+  known until the first turn ends, so that turn's cost is recorded as 0. Under a subscription the
+  estimate is informational, but the session spend limit still applies to it as configured.
   Unlimited is a blank limit in Settings (`null` in the API); `0` is rejected as a value.
+- **Tokens.** Turn token counts come from the SDK's per-model running totals (`modelUsage`), counted
+  the same way as cost, so they include Agent subagents and compaction. A result without them, and
+  the first turn after a sandbox restart, fall back to `usage`, which covers the main agent loop
+  only.
 - **Skills.** Managed skills and the bundled skills are staged under the per-sandbox
   `CLAUDE_CONFIG_DIR` (`~/.openinspect/claude/skills`); repository `.claude/` settings, hooks and
   agents load through `setting_sources=["user","project"]`, the same trust boundary as the
@@ -307,7 +313,7 @@ fix instead.
   servers.
 - **Sub-agents.** The child runs with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so an `Agent` tool
   call returns only when its sub-agent has finished, and several sub-agents launched in one message
-  still run concurrently. This is the same contract as OpenCode's `task` tool, and the timeline
+  still run concurrently. This is the same contract as OpenCode's `subagent` tool, and the timeline
   groups the sub-agent's activity under it the same way. Background sub-agents would let the turn
   end before their work is done and deliver their findings on a later turn nobody reads; as a second
   guard, the harness ignores the result of any turn it did not submit.

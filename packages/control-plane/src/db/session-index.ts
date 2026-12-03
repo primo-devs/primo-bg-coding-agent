@@ -54,6 +54,57 @@ import { z } from "zod";
 
 const CHILD_ADMISSION_LEASE_TTL_MS = 5 * 60 * 1000;
 
+/** Each per-session insert binds the session id twice: as the rows' session_id, and in its guard. */
+const SESSION_ID_BINDS_PER_SESSION_ROW_INSERT = 2;
+
+/** A session's cost on one UTC day; `dayIndex` is epoch milliseconds / `MS_PER_DAY`. */
+export interface SessionDailyCost {
+  dayIndex: number;
+  costUsd: number;
+}
+
+/** Turns that finished on one UTC day, and those of them that failed. */
+export interface SessionDailyTurnOutcome {
+  dayIndex: number;
+  turns: number;
+  failedTurns: number;
+  failedCostUsd: number;
+}
+
+export interface SessionFailedTurn {
+  messageId: string;
+  failedAt: number;
+  reason: string;
+  costUsd: number;
+}
+
+type SessionDailyUsage = SessionDailyCost & Omit<SessionDailyTurnOutcome, "dayIndex">;
+
+/** One row per day with cost or finished turns; days missing from one side are zero there. */
+export function mergeSessionDailyUsage(
+  costs: readonly SessionDailyCost[],
+  turns: readonly SessionDailyTurnOutcome[]
+): SessionDailyUsage[] {
+  const days = new Map<number, SessionDailyUsage>();
+  const day = (dayIndex: number) => {
+    let usage = days.get(dayIndex);
+    if (!usage) {
+      usage = { dayIndex, costUsd: 0, turns: 0, failedTurns: 0, failedCostUsd: 0 };
+      days.set(dayIndex, usage);
+    }
+    return usage;
+  };
+  for (const cost of costs) day(cost.dayIndex).costUsd = cost.costUsd;
+  for (const outcome of turns) {
+    Object.assign(day(outcome.dayIndex), {
+      turns: outcome.turns,
+      failedTurns: outcome.failedTurns,
+      failedCostUsd: outcome.failedCostUsd,
+    });
+  }
+  return [...days.values()].sort((a, b) => a.dayIndex - b.dayIndex);
+}
+
 export interface ChildAdmissionLease {
   token: string;
   childSessionId: string;
@@ -129,6 +180,8 @@ export interface SessionEntry {
 
 /** Declarative fields used only when creating a session index row. */
 export interface CreateSessionCommand extends SessionEntry {
+  /** The GitHub bot started this session to submit a PR review; see {@link SessionIndexStore.isGitHubReview}. */
+  githubReview?: boolean;
   /** Memory selection to pin atomically with the session row. */
   memory?: SessionMemoryPin;
   /** Managed-skill manifest to pin atomically with the session row. */
@@ -241,8 +294,8 @@ export class SessionIndexStore {
 
     const sessionStmt = this.db
       .prepare(
-        `INSERT INTO sessions (id, title, repo_owner, repo_name, harness, model, reasoning_effort, base_branch, status, parent_session_id, root_session_id, spawn_source, spawn_depth, automation_id, automation_run_id, scm_login, user_id, environment_id, created_at, updated_at, owner_team_id, visibility)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN ? ELSE (SELECT root_session_id FROM sessions WHERE id = ?) END, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO sessions (id, title, repo_owner, repo_name, harness, model, reasoning_effort, base_branch, status, parent_session_id, root_session_id, spawn_source, spawn_depth, automation_id, automation_run_id, scm_login, user_id, environment_id, created_at, updated_at, owner_team_id, visibility, github_review)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN ? ELSE (SELECT root_session_id FROM sessions WHERE id = ?) END, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         session.id,
@@ -268,7 +321,8 @@ export class SessionIndexStore {
         session.createdAt,
         session.updatedAt,
         session.ownerTeamId,
-        session.visibility
+        session.visibility,
+        session.githubReview ? 1 : 0
       );
 
     const repositoryStmts = (session.repositories ?? []).map((repo, position) =>
@@ -459,6 +513,20 @@ export class SessionIndexStore {
 
     const row = parseSessionRow(result);
     return row ? toEntry(row) : null;
+  }
+
+  /**
+   * Whether the GitHub bot created this session to submit a pull request review
+   * (a review request or auto-review), not to answer a PR comment or review
+   * thread. Written once at creation from the bot's service-authenticated
+   * request and never updated, so nothing a sandbox does can change it.
+   */
+  async isGitHubReview(id: string): Promise<boolean> {
+    const row = await this.db
+      .prepare("SELECT github_review FROM sessions WHERE id = ?")
+      .bind(id)
+      .first<{ github_review: number }>();
+    return row?.github_review === 1;
   }
 
   async getByIds(sessionIds: readonly string[]): Promise<ReadonlyMap<string, SessionEntry>> {
@@ -772,29 +840,90 @@ export class SessionIndexStore {
       reasoningTokens: number;
       cacheReadTokens: number;
       cacheWriteTokens: number;
+      dailyCosts: readonly SessionDailyCost[];
+      dailyTurnOutcomes: readonly SessionDailyTurnOutcome[];
+      failedTurns: readonly SessionFailedTurn[];
     }
   ): Promise<boolean> {
-    const result = await this.db
-      .prepare(
-        `UPDATE sessions SET total_cost = ?, active_duration_ms = ?, message_count = ?, pr_count = ?,
-           input_tokens = ?, output_tokens = ?, reasoning_tokens = ?, cache_read_tokens = ?,
-           cache_write_tokens = ?
-         WHERE id = ?`
-      )
-      .bind(
-        metrics.totalCost,
-        metrics.activeDurationMs,
-        metrics.messageCount,
-        metrics.prCount,
-        metrics.inputTokens,
-        metrics.outputTokens,
-        metrics.reasoningTokens,
-        metrics.cacheReadTokens,
-        metrics.cacheWriteTokens,
-        id
-      )
-      .run();
+    const [result] = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE sessions SET total_cost = ?, active_duration_ms = ?, message_count = ?, pr_count = ?,
+             input_tokens = ?, output_tokens = ?, reasoning_tokens = ?, cache_read_tokens = ?,
+             cache_write_tokens = ?
+           WHERE id = ?`
+        )
+        .bind(
+          metrics.totalCost,
+          metrics.activeDurationMs,
+          metrics.messageCount,
+          metrics.prCount,
+          metrics.inputTokens,
+          metrics.outputTokens,
+          metrics.reasoningTokens,
+          metrics.cacheReadTokens,
+          metrics.cacheWriteTokens,
+          id
+        ),
+      this.db.prepare("DELETE FROM session_usage_daily WHERE session_id = ?").bind(id),
+      ...this.prepareSessionRowInserts(
+        id,
+        "session_usage_daily",
+        ["day_index", "cost_usd", "turns", "failed_turns", "failed_cost_usd"],
+        mergeSessionDailyUsage(metrics.dailyCosts, metrics.dailyTurnOutcomes).map((day) => [
+          day.dayIndex,
+          day.costUsd,
+          day.turns,
+          day.failedTurns,
+          day.failedCostUsd,
+        ])
+      ),
+      this.db.prepare("DELETE FROM session_failed_turns WHERE session_id = ?").bind(id),
+      ...this.prepareSessionRowInserts(
+        id,
+        "session_failed_turns",
+        ["message_id", "failed_at", "reason", "cost_usd"],
+        metrics.failedTurns.map((turn) => [
+          turn.messageId,
+          turn.failedAt,
+          turn.reason,
+          turn.costUsd,
+        ])
+      ),
+    ]);
     return (result.meta?.changes ?? 0) > 0;
+  }
+
+  /**
+   * Inserts a session's rows in as few statements as D1's parameter limit allows. The guard skips
+   * them when the session row is gone, so a late projection cannot leave orphans behind.
+   */
+  private prepareSessionRowInserts(
+    id: string,
+    table: "session_usage_daily" | "session_failed_turns",
+    columns: readonly string[],
+    rows: readonly (readonly (string | number)[])[]
+  ): SqlStatement[] {
+    const rowsPerStatement = Math.floor(
+      (MAX_D1_QUERY_PARAMETERS - SESSION_ID_BINDS_PER_SESSION_ROW_INSERT) / columns.length
+    );
+    const placeholders = `(${columns.map(() => "?").join(", ")})`;
+    const values = columns.map((_, index) => `row.column${index + 1}`).join(", ");
+    const statements: SqlStatement[] = [];
+    for (let start = 0; start < rows.length; start += rowsPerStatement) {
+      const chunk = rows.slice(start, start + rowsPerStatement);
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO ${table} (session_id, ${columns.join(", ")})
+             SELECT ?, ${values}
+             FROM (VALUES ${chunk.map(() => placeholders).join(", ")}) row
+             WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?)`
+          )
+          .bind(id, ...chunk.flat(), id)
+      );
+    }
+    return statements;
   }
 
   /**

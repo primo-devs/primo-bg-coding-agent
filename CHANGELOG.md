@@ -2,6 +2,161 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## November 30, 2026
+
+**Run the web app on your AWS instance.** Setting `web` in the AWS Terraform environment runs the
+web app as an opt-in container beside the control plane, so the deployment needs neither Vercel nor
+Cloudflare. See [The web app on the instance](docs/AWS_BRING_UP.md#the-web-app-on-the-instance).
+
+**Retired OpenCode models removed.** Removes models the OpenCode gateways no longer serve:
+`opencode/qwen3.7-max`, `opencode-go/grok-4.6`, `opencode-go/glm-5.1`, `opencode-go/kimi-k2.6`,
+`opencode-go/deepseek-v4-flash`, `opencode-go/deepseek-v4-flash-vision-exp`,
+`opencode-go/qwen3.7-max`, and `opencode-go/qwen3.6-plus`. Saved selections move to
+`opencode/qwen3.8-max`, `opencode-go/grok-4.7`, `opencode-go/glm-5.3`, `opencode-go/kimi-k3`,
+`opencode-go/deepseek-v4.1-flash` (for both DeepSeek V4 Flash models), `opencode-go/qwen3.8-max`,
+and `opencode-go/qwen3.7-plus` respectively.
+
+## November 29, 2026
+
+**The OpenCode harness runs OpenCode 2.** Models, integrations, and subscriptions work as before,
+but tools in a repository's `.opencode/tool` are no longer loaded, repository plugins must use the
+OpenCode 2 format, and Code Mode, the `question` tool, and worktree tools are off. See
+[OpenCode 2](packages/docs/content/docs/models/agent-harnesses.mdx#opencode-2).
+
+**Claude Haiku 5.5 and Claude Fable 5.2.** Adds `anthropic/claude-haiku-5-5` and
+`anthropic/claude-fable-5-2` to the model picker, both with the full low to max effort range. Both
+run on the OpenCode and Claude Agent harnesses.
+
+**New models on OpenCode Zen and OpenCode Go.** Zen gains Gemini 4 Neon and Hydrogen, Kimi K3.1 Pro,
+GLM 5.3 and 5.3 Flash, Qwen3.8 Max and Flash, DeepSeek V4.1 Flash, MiniMax M3, Mistral Large 4, and
+the Meta Muse Ember, Wonder, and Spark 1.3 models. Go gains Qwen4 Max, Hy4, LongCat 2.5, Kimi K3.1
+Pro, MiniMax M3.1 Flash, MiMo V2.6 Pro and Flash, Claude Haiku 5.5, GPT-6 Luna, and Grok 4.7. The
+Muse models offer low and above, because Open-Inspect has no `minimal` effort. Models from these
+groups are off until you enable them in **Settings › Models**. See
+[Available models](docs/AVAILABLE_MODELS.md).
+
+**GLM 5.3 Flash, GLM 5.4, and DeepSeek V4.1 Flash on their own plans.** Adds
+`zai-coding-plan/glm-5.3-flash`, `zai-coding-plan/glm-5.4`, and `deepseek/deepseek-flash`.
+
+**Deprecated models removed, and the default moves to Claude Sonnet 5.5.** Removes the models
+models.dev marks deprecated: `anthropic/claude-sonnet-4-5` and `anthropic/claude-opus-4-5`;
+`opencode/kimi-k2.5`, `opencode/kimi-k2.6`, `opencode/glm-5`, `opencode/glm-5.1`, and
+`opencode/glm-5.2`; `opencode-go/glm-5.2`, `opencode-go/longcat-2.0`, `opencode-go/mimo-v2.5`,
+`opencode-go/mimo-v2.5-pro`, and `opencode-go/minimax-m2.7`; `zai-coding-plan/glm-5.2`; and
+`deepseek/deepseek-v4-flash`. Saved selections move to the newest model in the same family (for
+example Sonnet 4.5 to Sonnet 5.5, Kimi K2.x to Kimi K3, GLM 5.x to GLM 5.3); `opencode-go/mimo-v2.5`
+has no replacement and falls back to the default. The deployment default model, and the Linear bot's
+default, are now `anthropic/claude-sonnet-5-5` (was Sonnet 4.6). The Slack and GitHub bots and the
+classifier default to `claude-haiku-5-5` (was Haiku 4.5), and Linear's `model:sonnet`, `model:opus`,
+and `model:haiku` labels point at the 5.5 models. This changes the model for every session,
+automation, and integration that has no explicit model.
+
+## November 26, 2026
+
+**The MCP server is hosted by the control plane.** Point your MCP client at `/mcp` with a personal
+access token instead of running the local server. See the
+[control plane README](packages/control-plane/README.md#hosted-mcp-server).
+
+**Sentry alert automations accept issue alert rule notifications.** See
+[Automations](docs/AUTOMATIONS.md).
+
+## November 25, 2026
+
+**Concurrent runs and time budget for automations.** A recurring schedule can allow up to 10 runs at
+once, and any automation can set its own time budget. See
+[Concurrent Runs](docs/AUTOMATIONS.md#concurrent-runs) and
+[Execution timeout](packages/docs/content/docs/automations/index.mdx#execution-timeout).
+
+**GitHub reviews cancel the previous review.** Starting a new review on a PR cancels that PR's
+in-flight review session. See [GitHub integration](docs/integrations/GITHUB.md).
+
+## November 24, 2026
+
+**Slack routing rules can start sessions with no repository.** A keyword rule under **Settings ›
+Integrations › Slack › Routing rules** can now target **No repository**, which starts an empty
+sandbox without cloning code, alongside repositories and environments. If one message matches rules
+for different targets, including **No repository**, the bot asks you to pick. MCP servers for these
+sessions must be available to sessions without a repository. See
+[Routing rules](docs/integrations/SLACK.md#routing-rules).
+
+**Cloudflare Workers deploy separately from Terraform.** Terraform now provisions the infrastructure
+and Worker scripts, and a new deploy step (`scripts/cloudflare-deploy`) uploads Worker code and
+configuration, applies D1 migrations, and deploys the web app when `WEB_PLATFORM=cloudflare`. Worker
+settings that were Terraform variables, such as `TEAMS_ENFORCEMENT` and `CLASSIFICATION_MODEL`, move
+to a `deploy.env` file. Existing deployments keep running; see
+[Upgrading from a single Terraform apply](terraform/README.md#upgrading-from-a-single-terraform-apply)
+and [Getting Started](docs/GETTING_STARTED.md).
+
+## November 23, 2026
+
+**Personal access tokens can start and steer sessions.** The MCP server gains `get_session`,
+`create_session`, and `send_prompt`. A token needs **Create sessions**, **Read sessions**, and
+**Collaborate in sessions** to start one, and **Collaborate in sessions** now always comes with
+**Read sessions**. A session snapshot read with a token omits sandbox editor, terminal, and tunnel
+URLs, and stopping, archiving, and pull request creation still refuse tokens. A session started or
+prompted this way runs in a sandbox as you, so treat transcripts as untrusted. See the
+[MCP server README](packages/mcp-server/README.md) and [Access tokens](docs/AUTH.md).
+
+**MCP server secrets stay off the Claude command line.** Claude Agent sessions used to pass each MCP
+server's headers and environment, including bearer tokens, inline on the Claude CLI command, where
+any process in the sandbox could read them with `ps`. They now go in a file only the sandbox user
+can read.
+
+## November 19, 2026
+
+**Separate reviewer GitHub App.** Review submissions can use a second GitHub App with only **Pull
+requests: Read & write**, so a review can approve or request changes on PRs the main App opened,
+which GitHub does not allow the PR author to do. Set `GH_REVIEWER_APP_ID`,
+`GH_REVIEWER_APP_PRIVATE_KEY`, `GH_REVIEWER_APP_INSTALLATION_ID`, and `GH_REVIEWER_USERNAME`
+together, or leave all four empty. GitHub's re-request button on a PR the bot has reviewed also
+starts a fresh review. Requires D1 migration 0101. Where branch protection counts GitHub App
+approvals toward required reviews, keep a human-review requirement. See
+[Optional Separate Reviewer App](docs/integrations/GITHUB.md#optional-separate-reviewer-app).
+
+## November 18, 2026
+
+**GPT-6.2 Astra and Sol.** Both are available on OpenAI with low, medium, high, xhigh, and max
+reasoning effort, defaulting to medium. Astra is the most capable of the two, and Sol is the
+efficient everyday model.
+
+**A user's API key stays reachable when a connected account is used.** When a session uses a
+connected provider account, the sandbox gets no `OPENAI_API_KEY` or other provider key. An
+application your repository starts in the sandbox can now read a user-supplied key from
+`OPENINSPECT_USER_<KEY>`, such as `OPENINSPECT_USER_OPENAI_API_KEY`, a name no harness authenticates
+with. See [OpenAI Models](docs/OPENAI_MODELS.md).
+
+## November 17, 2026
+
+**EC2 sandbox provider.** Node-hosted control plane deployments, including the AWS bring-up, can run
+each session's sandbox as an EC2 instance in their own AWS account with `SANDBOX_PROVIDER=ec2`. An
+idle session's instance is stopped with its disk kept, and archiving terminates it. Preview URLs
+(code-server, the web terminal, VNC, and tunnel ports) are not supported yet, and the Cloudflare
+Terraform environment does not accept `ec2`. See
+[EC2 Sandbox Provider](docs/EC2_SANDBOX_PROVIDER.md).
+
+## November 13, 2026
+
+**MCP OAuth discovery keeps the resource's query.** Connecting a remote MCP server whose URL carries
+a query string that identifies a scoped resource now looks up its OAuth metadata with that query, so
+these servers no longer fail discovery.
+
+## November 10, 2026
+
+**Gemini on OpenCode Zen and Go.** Gemini 4 Carbon, Gemini 4 Argon, and Gemini 3.8 Flash are
+available in the opt-in OpenCode Zen group, and Gemini 4 Argon in the OpenCode Go group, using the
+existing `OPENCODE_API_KEY`. Each offers low, medium, and high reasoning effort, defaulting to high,
+the level OpenCode already sent for them. Gemini 4 Carbon was released on November 10; images whose
+model catalog was fetched before then may not list it, so rebuild one if a session reports the model
+as not found.
+
+**Reasoning effort on OpenCode Zen and Go.** Zen and Go models whose catalog entries list reasoning
+levels now show an Effort selector, among them Kimi K3, GLM 5.2 and 5.3, DeepSeek V4.1 Flash,
+DeepSeek V4 Pro, Qwen3.8, Muse Spark, Hy3, and GPT 5.6 Luna on Go. The selected effort was
+previously dropped for these providers. None has a default, so a session with no effort sends none.
+An effort carried over from an earlier message, a saved Slack preference or a parent session now
+reaches these models when they support that level, as it already did for Anthropic and OpenAI: a
+session on Claude at max that switches to GLM 5.2 runs GLM at max.
+
 ## October 31, 2026
 
 **Kimi Coding Plan models.** Kimi K3.1 Pro, K3, Kimi for Coding, and their Highspeed and 256K
@@ -70,6 +225,12 @@ and Slack users whose email the bot can't read, such as external Slack Connect u
 using it. See [Bot enrollment](docs/AUTH.md#bot-enrollment).
 
 ## October 27, 2026
+
+**Slack completion replies post once.** A retried completion callback or a redelivered queue job
+names the same delivery by session and message. A marker is written when publication starts, before
+Slack answers, and kept for one day, so a rejected reply is not posted again. Suppression is
+best-effort: the marker store has no compare-and-swap, and two deliveries that pass the check
+together can both post.
 
 **GitHub sign-in diagnostics.** Failed sign-ins, including provider and admission checks and a
 cancelled consent screen, return to the login page with an error and a retry option. If the GitHub

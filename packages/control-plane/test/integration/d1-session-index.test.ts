@@ -1,3 +1,4 @@
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect, beforeEach } from "vitest";
 import { env } from "cloudflare:test";
 import { SessionIndexStore } from "../../src/db/session-index";
@@ -22,7 +23,7 @@ describe("D1 SessionIndexStore", () => {
       title: "Test Session",
       repoOwner: "acme",
       repoName: "web-app",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: "max",
       baseBranch: null,
       status: "created",
@@ -68,7 +69,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: null,
       repoName: null,
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "created",
@@ -137,7 +138,7 @@ describe("D1 SessionIndexStore", () => {
         title: null,
         repoOwner: "acme",
         repoName: "repo",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: "main",
         status,
@@ -169,7 +170,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "repo",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: "main",
       status: "active",
@@ -196,7 +197,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "repo",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: "main",
       status: "active",
@@ -229,7 +230,7 @@ describe("D1 SessionIndexStore", () => {
         title: null,
         repoOwner: "Acme",
         repoName: "Web-App",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: "main",
         status: "active",
@@ -260,7 +261,7 @@ describe("D1 SessionIndexStore", () => {
         title: null,
         repoOwner: "acme",
         repoName: "solo",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "active",
@@ -289,7 +290,7 @@ describe("D1 SessionIndexStore", () => {
         title: null,
         repoOwner: "acme",
         repoName: "web-app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "active",
@@ -352,7 +353,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "active",
@@ -367,7 +368,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "completed",
@@ -394,7 +395,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-sonnet-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: "high",
       baseBranch: null,
       status: "created",
@@ -421,7 +422,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "created",
@@ -444,7 +445,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "created",
@@ -469,7 +470,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "created",
@@ -493,7 +494,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "created",
@@ -526,6 +527,9 @@ describe("D1 SessionIndexStore", () => {
       reasoningTokens: 56,
       cacheReadTokens: 7800,
       cacheWriteTokens: 910,
+      dailyCosts: [],
+      dailyTurnOutcomes: [],
+      failedTurns: [],
     });
     expect(updated).toBe(true);
 
@@ -555,7 +559,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "api",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "created",
@@ -573,6 +577,9 @@ describe("D1 SessionIndexStore", () => {
       reasoningTokens: 0,
       cacheReadTokens: 400,
       cacheWriteTokens: 50,
+      dailyCosts: [],
+      dailyTurnOutcomes: [],
+      failedTurns: [],
     });
 
     await store.updateMetrics("session-metrics-overwrite", {
@@ -585,6 +592,9 @@ describe("D1 SessionIndexStore", () => {
       reasoningTokens: 10,
       cacheReadTokens: 900,
       cacheWriteTokens: 75,
+      dailyCosts: [],
+      dailyTurnOutcomes: [],
+      failedTurns: [],
     });
 
     const session = await store.get("session-metrics-overwrite");
@@ -613,8 +623,156 @@ describe("D1 SessionIndexStore", () => {
       reasoningTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      dailyCosts: [{ dayIndex: 20_000, costUsd: 1 }],
+      dailyTurnOutcomes: [],
+      failedTurns: [],
     });
     expect(result).toBe(false);
+    const rows = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM session_usage_daily WHERE session_id = 'nonexistent'"
+    ).first<{ count: number }>();
+    expect(rows?.count).toBe(0);
+  });
+
+  it("updateMetrics restates the session's daily costs, dropping days no longer reported", async () => {
+    const store = new SessionIndexStore(env.DB);
+    const now = Date.now();
+    await store.create({
+      id: "session-daily-costs",
+      ownerTeamId: null,
+      visibility: "workspace",
+      title: null,
+      repoOwner: "acme",
+      repoName: "api",
+      model: TEST_MODELS.default,
+      reasoningEffort: null,
+      baseBranch: null,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const metrics = {
+      activeDurationMs: 0,
+      messageCount: 0,
+      prCount: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      dailyTurnOutcomes: [],
+      failedTurns: [],
+    };
+    const readDays = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT day_index, cost_usd FROM session_usage_daily WHERE session_id = ? ORDER BY day_index"
+        )
+          .bind("session-daily-costs")
+          .all<{ day_index: number; cost_usd: number }>()
+      ).results;
+    const manyDays = Array.from({ length: 120 }, (_, offset) => ({
+      dayIndex: 19_000 + offset,
+      costUsd: 0.5,
+    }));
+
+    await store.updateMetrics("session-daily-costs", {
+      ...metrics,
+      totalCost: 60,
+      dailyCosts: manyDays,
+      dailyTurnOutcomes: [],
+      failedTurns: [],
+    });
+    expect(await readDays()).toHaveLength(120);
+
+    await store.updateMetrics("session-daily-costs", {
+      ...metrics,
+      totalCost: 3,
+      dailyCosts: [
+        { dayIndex: 20_000, costUsd: 1 },
+        { dayIndex: 20_001, costUsd: 2 },
+      ],
+    });
+    expect(await readDays()).toEqual([
+      { day_index: 20_000, cost_usd: 1 },
+      { day_index: 20_001, cost_usd: 2 },
+    ]);
+  });
+
+  it("updateMetrics merges cost and turn days and restates failed turns", async () => {
+    const store = new SessionIndexStore(env.DB);
+    const now = Date.now();
+    await store.create({
+      id: "session-turn-outcomes",
+      ownerTeamId: null,
+      visibility: "workspace",
+      title: null,
+      repoOwner: "acme",
+      repoName: "api",
+      model: "anthropic/claude-haiku-4-5",
+      reasoningEffort: null,
+      baseBranch: null,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const metrics = {
+      totalCost: 3,
+      activeDurationMs: 0,
+      messageCount: 0,
+      prCount: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      dailyCosts: [
+        { dayIndex: 20_000, costUsd: 1 },
+        { dayIndex: 20_001, costUsd: 2 },
+      ],
+    };
+    const manyFailures = Array.from({ length: 30 }, (_, index) => ({
+      messageId: `message-${index}`,
+      failedAt: 20_001 * 86_400_000 + index,
+      reason: "Sandbox stopped",
+      costUsd: 0.1,
+    }));
+
+    await store.updateMetrics("session-turn-outcomes", {
+      ...metrics,
+      dailyTurnOutcomes: [
+        { dayIndex: 20_001, turns: 4, failedTurns: 30, failedCostUsd: 3 },
+        { dayIndex: 20_002, turns: 1, failedTurns: 0, failedCostUsd: 0 },
+      ],
+      failedTurns: manyFailures,
+    });
+    const days = await env.DB.prepare(
+      `SELECT day_index, cost_usd, turns, failed_turns, failed_cost_usd
+       FROM session_usage_daily WHERE session_id = ? ORDER BY day_index`
+    )
+      .bind("session-turn-outcomes")
+      .all();
+    expect(days.results).toEqual([
+      { day_index: 20_000, cost_usd: 1, turns: 0, failed_turns: 0, failed_cost_usd: 0 },
+      { day_index: 20_001, cost_usd: 2, turns: 4, failed_turns: 30, failed_cost_usd: 3 },
+      { day_index: 20_002, cost_usd: 0, turns: 1, failed_turns: 0, failed_cost_usd: 0 },
+    ]);
+    const countFailures = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM session_failed_turns WHERE session_id = ?"
+        )
+          .bind("session-turn-outcomes")
+          .first<{ count: number }>()
+      )?.count;
+    expect(await countFailures()).toBe(30);
+
+    await store.updateMetrics("session-turn-outcomes", {
+      ...metrics,
+      dailyTurnOutcomes: [],
+      failedTurns: manyFailures.slice(0, 1),
+    });
+    expect(await countFailures()).toBe(1);
   });
 
   it("deletes a session", async () => {
@@ -628,7 +786,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "web-app",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "created",
@@ -653,7 +811,7 @@ describe("D1 SessionIndexStore", () => {
       title: "Ordering",
       repoOwner: "acme",
       repoName: "worker",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: null,
       status: "active",
@@ -691,7 +849,7 @@ describe("D1 SessionIndexStore", () => {
         title: "Parent",
         repoOwner: "owner",
         repoName: "repo",
-        model: "anthropic/claude-sonnet-4-6",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "active",
@@ -710,7 +868,7 @@ describe("D1 SessionIndexStore", () => {
         title: "Child 1",
         repoOwner: "owner",
         repoName: "repo",
-        model: "anthropic/claude-sonnet-4-6",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "created",
@@ -729,7 +887,7 @@ describe("D1 SessionIndexStore", () => {
         title: "Child 2",
         repoOwner: "owner",
         repoName: "repo",
-        model: "anthropic/claude-sonnet-4-6",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "completed",
@@ -801,7 +959,7 @@ describe("D1 SessionIndexStore", () => {
           title: null,
           repoOwner: "owner",
           repoName: "repo",
-          model: "anthropic/claude-sonnet-4-6",
+          model: TEST_MODELS.default,
           reasoningEffort: null,
           baseBranch: null,
           status,
@@ -830,7 +988,7 @@ describe("D1 SessionIndexStore", () => {
         title: null,
         repoOwner: "owner",
         repoName: "repo",
-        model: "anthropic/claude-sonnet-4-6",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "active",
@@ -908,7 +1066,7 @@ describe("D1 SessionIndexStore", () => {
         title: "User-linked session",
         repoOwner: "acme",
         repoName: "web-app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "created",
@@ -933,7 +1091,7 @@ describe("D1 SessionIndexStore", () => {
         title: "No user",
         repoOwner: "acme",
         repoName: "web-app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "created",
@@ -956,7 +1114,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "web-app",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: "main",
       status: "completed" as const,
@@ -1008,7 +1166,7 @@ describe("D1 SessionIndexStore", () => {
       title: null,
       repoOwner: "acme",
       repoName: "web-app",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       reasoningEffort: null,
       baseBranch: "main",
       status: "completed" as const,
@@ -1064,7 +1222,7 @@ describe("D1 SessionIndexStore", () => {
         title: id,
         repoOwner: "acme",
         repoName: "web-app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status,
@@ -1142,7 +1300,7 @@ describe("D1 SessionIndexStore", () => {
         title: id,
         repoOwner: "acme",
         repoName: "web-app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
         reasoningEffort: null,
         baseBranch: null,
         status: "created",

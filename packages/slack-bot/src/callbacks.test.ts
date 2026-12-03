@@ -1,7 +1,10 @@
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { computeHmacHex } from "@open-inspect/shared/auth";
 import { callbacksRouter } from "./callbacks";
+import { markCompletionPosted } from "./completion/delivery-ledger";
+import { slackCompletionDeliveryId } from "./completion/job";
 import { makeExecutionContext as makeCtx } from "./test-helpers";
 import type { Env } from "./types";
 import {
@@ -9,6 +12,23 @@ import {
   lookupThreadSession,
   storeThreadSession,
 } from "./sessions/thread-session-store";
+
+function memoryKv(): KVNamespace {
+  const store = new Map<string, string>();
+  return {
+    get: vi.fn(async (key: string, type?: string) => {
+      const value = store.get(key);
+      if (value === undefined) return null;
+      return type === "json" ? JSON.parse(value) : value;
+    }),
+    put: vi.fn(async (key: string, value: string) => {
+      store.set(key, value);
+    }),
+    delete: vi.fn(async (key: string) => {
+      store.delete(key);
+    }),
+  } as unknown as KVNamespace;
+}
 
 function makeEnv(overrides: Partial<Env> = {}): Env {
   return {
@@ -21,7 +41,7 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     DEPLOYMENT_NAME: "test",
     CONTROL_PLANE_URL: "https://control-plane.test",
     WEB_APP_URL: "https://app.test",
-    DEFAULT_MODEL: "anthropic/claude-haiku-4-5",
+    DEFAULT_MODEL: TEST_MODELS.default,
     CLASSIFICATION_MODEL: "anthropic/claude-haiku-4-5",
     SLACK_BOT_TOKEN: "xoxb-test",
     SLACK_SIGNING_SECRET: "signing-secret",
@@ -70,7 +90,7 @@ async function makeToolCallPayload(
       channel: "C123",
       threadTs: "111.222",
       repoFullName: "acme/app",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
     },
     ...overrides,
   };
@@ -329,7 +349,7 @@ describe("POST /callbacks/activity", () => {
         channel: "C123",
         threadTs: "111.222",
         repoFullName: "acme/app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
       },
       ...overrides,
     };
@@ -441,7 +461,7 @@ describe("POST /callbacks/activity", () => {
         channel: "C123",
         threadTs: "111.222",
         repoFullName: "acme/app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
       },
     });
 
@@ -495,7 +515,7 @@ describe("POST /callbacks/thread_closed", () => {
         sessionId: "session-1",
         repoId: "acme/app",
         repoFullName: "acme/app",
-        model: "openai/gpt-5.4",
+        model: TEST_MODELS.default,
         createdAt: 1,
         teamId: "team-a",
       });
@@ -728,7 +748,7 @@ describe("POST /callbacks/complete", () => {
         channel: "C123",
         threadTs: "111.222",
         repoFullName: "acme/app",
-        model: "anthropic/claude-haiku-4-5",
+        model: TEST_MODELS.default,
       },
       ...overrides,
     };
@@ -766,7 +786,7 @@ describe("POST /callbacks/complete", () => {
           channel: "C123",
           threadTs: "111.222",
           repoFullName: "acme/app",
-          model: "anthropic/claude-haiku-4-5",
+          model: TEST_MODELS.default,
           extraNested: "preserve-me-too",
         },
       })
@@ -800,8 +820,39 @@ describe("POST /callbacks/complete", () => {
       string,
       unknown
     >;
+    expect(queued.deliveryId).toBe(slackCompletionDeliveryId("session-1", "message-1"));
     expect(queued).not.toHaveProperty("signature");
     expect(queued).not.toHaveProperty("extraTopLevel");
+  });
+
+  it("acknowledges a repeated completion without enqueueing a second job", async () => {
+    const env = makeEnv({ SLACK_KV: memoryKv() });
+    const payload = await signPayload(completeCallbackData());
+
+    const first = await postCallback("/callbacks/complete", payload, env);
+    const second = await postCallback("/callbacks/complete", payload, env);
+
+    expect(first.response.status).toBe(200);
+    expect(second.response.status).toBe(200);
+    expect(env.SLACK_COMPLETION_QUEUE.send).toHaveBeenCalledTimes(1);
+    const deliveryId = slackCompletionDeliveryId("session-1", "message-1");
+    expect(await first.response.json()).toEqual({ ok: true, deliveryId });
+    expect(await second.response.json()).toEqual({ ok: true, deliveryId });
+  });
+
+  it("does not enqueue when that completion was already posted", async () => {
+    const env = makeEnv({ SLACK_KV: memoryKv() });
+    await markCompletionPosted(env, slackCompletionDeliveryId("session-1", "message-1"));
+    const payload = await signPayload(completeCallbackData());
+
+    const { response } = await postCallback("/callbacks/complete", payload, env);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      deliveryId: slackCompletionDeliveryId("session-1", "message-1"),
+    });
+    expect(env.SLACK_COMPLETION_QUEUE.send).not.toHaveBeenCalled();
   });
 
   it("queues an automation-sourced job when the context carries an automation id", async () => {
@@ -813,7 +864,7 @@ describe("POST /callbacks/complete", () => {
           channel: "C123",
           threadTs: "111.222",
           repoFullName: "acme/app",
-          model: "anthropic/claude-haiku-4-5",
+          model: TEST_MODELS.default,
           automationId: "automation-1",
         },
       })
@@ -845,6 +896,7 @@ describe("POST /callbacks/complete", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "completion enqueue failed" });
     expect(ctx.waitUntil).not.toHaveBeenCalled();
+    expect(env.SLACK_KV.put).not.toHaveBeenCalled();
   });
 });
 
@@ -861,7 +913,7 @@ describe("POST /callbacks/automation-complete", () => {
       messageId: "msg-9",
       success: true,
       repoFullName: "acme/app",
-      model: "anthropic/claude-haiku-4-5",
+      model: TEST_MODELS.default,
       ...overrides,
     };
   }
@@ -902,6 +954,7 @@ describe("POST /callbacks/automation-complete", () => {
         source: "automation",
         sessionId: "session-9",
         messageId: "msg-9",
+        deliveryId: slackCompletionDeliveryId("session-9", "msg-9"),
         channel: "C123",
         threadTs: "111.222",
         reactionMessageTs: "111.222",

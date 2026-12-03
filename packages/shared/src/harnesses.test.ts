@@ -88,7 +88,9 @@ describe("harnessSupportsModel", () => {
   it("filters a model list by harness", () => {
     const filtered = filterModelsForHarness("claude", VALID_MODELS);
     expect(filtered.length).toBeGreaterThan(0);
-    expect(filtered.every((model) => model.startsWith("anthropic/"))).toBe(true);
+    expect(
+      filtered.every((model) => model.startsWith("anthropic/") || model.startsWith("noop/"))
+    ).toBe(true);
     expect(filterModelsForHarness("opencode", VALID_MODELS)).toEqual([...VALID_MODELS]);
   });
 });
@@ -199,6 +201,8 @@ describe("Codex pinned native compatibility", () => {
     ["openai/gpt-6-sol", "medium", true],
     ["openai/gpt-6.1-sol", "low", true],
     ["openai/gpt-6.1-terra", "low", true],
+    ["openai/gpt-6.2-astra", "low", true],
+    ["openai/gpt-6.2-sol", "low", true],
     ["openai/gpt-6-luna", "medium", true],
   ] as const)(
     "preserves native reasoning for %s without changing legacy settings",

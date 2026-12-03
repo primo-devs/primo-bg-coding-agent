@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import type { ReactNode } from "react";
 import { MAX_AUTOMATION_REPOSITORIES } from "@open-inspect/shared/types/automations";
-import { DEFAULT_MODEL } from "@open-inspect/shared/models";
+import { DEFAULT_MODEL, TEST_MODELS } from "@open-inspect/shared/models";
 import { DEFAULT_HARNESS } from "@open-inspect/shared/harnesses";
 import { AutomationForm, type AutomationFormValues } from "./automation-form";
 import { CronPicker } from "./cron-picker";
@@ -39,7 +39,7 @@ function mockRepo(id: number, owner: string, name: string, defaultBranch = "main
 }
 
 // Mutable per-test hook results; the hoisted mocks close over them.
-let enabledModelsValue: string[] = ["openai/gpt-5.4"];
+let enabledModelsValue: string[] = [TEST_MODELS.reasoning];
 let loadingModelsValue = false;
 
 let reposValue: MockRepo[] = [];
@@ -68,7 +68,7 @@ vi.mock("@/hooks/use-resource-teams", () => ({
 }));
 beforeEach(() => {
   scopeMocks.allowWorkspace = true;
-  enabledModelsValue = ["openai/gpt-5.4"];
+  enabledModelsValue = [TEST_MODELS.reasoning];
   loadingModelsValue = false;
 
   environmentsValue = [];
@@ -106,7 +106,7 @@ vi.mock("@/hooks/use-enabled-models", () => ({
     enabledModelOptions: [
       {
         category: "OpenAI",
-        models: [{ id: "openai/gpt-5.4", name: "GPT-5.4", description: "Test model" }],
+        models: [{ id: TEST_MODELS.reasoning, name: "Noop Reasoning", description: "Test model" }],
       },
     ],
     loading: loadingModelsValue,
@@ -176,6 +176,7 @@ describe("automation cron submission", () => {
     await user.click(screen.getByRole("combobox", { name: "Schedule" }));
     await user.click(await screen.findByRole("option", { name: "Run once" }));
     expect(screen.getByRole("combobox", { name: "Retries" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Concurrent runs" })).not.toBeInTheDocument();
     const input = screen.getByLabelText("Run at");
     fireEvent.change(input, { target: { value: "2020-01-01T09:00:42.123" } });
     expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
@@ -193,6 +194,7 @@ describe("automation cron submission", () => {
       })
     );
     expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("scheduleCron");
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("maxConcurrentRuns");
   });
 
   it("allows editing instructions after a one-shot has fired without changing its time", () => {
@@ -300,7 +302,7 @@ describe("automation cron submission", () => {
       initialValues: {
         name: "Provider pins",
         repositories: singleRepository,
-        model: "openai/gpt-5.4",
+        model: TEST_MODELS.reasoning,
         instructions: "Run with pins.",
       },
     };
@@ -326,7 +328,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Provider pins",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Run with pins.",
           providerSelections,
         }}
@@ -348,7 +350,7 @@ describe("automation cron submission", () => {
           name: "Watch Sentry",
           triggerType: "sentry",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Triage the alert.",
         }}
       />
@@ -380,7 +382,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Daily review",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           scheduleCron: "0 9 * * *",
           scheduleTz: "UTC",
           instructions: "Review the repo.",
@@ -409,7 +411,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Daily review",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Review the repo.",
           triggerType: "schedule",
         }}
@@ -435,7 +437,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Daily review",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Review the repo.",
         }}
       />
@@ -455,7 +457,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Review new PRs",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Review incoming PRs for regressions.",
           triggerType: "github_event",
         }}
@@ -480,7 +482,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "CI watcher",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Look at the failing workflow.",
           triggerType: "github_event",
           eventType: "workflow_run.completed",
@@ -519,7 +521,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "CI watcher",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Look at the failing workflow.",
           triggerType: "github_event",
           eventType: "workflow_run.completed",
@@ -553,7 +555,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Check suite watcher",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Inspect failed check suites.",
           triggerType: "github_event",
           eventType: "check_suite.completed",
@@ -611,7 +613,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "CI watcher",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Look at the failing workflow.",
           triggerType: "github_event",
           eventType: "workflow_run.completed",
@@ -641,7 +643,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Daily review",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           scheduleCron: "0 9 * * *",
           scheduleTz: "UTC",
           maxRetries: 2,
@@ -659,7 +661,61 @@ describe("automation cron submission", () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 3 }));
   });
 
-  it("neither shows nor submits launch retries for an event-triggered automation", () => {
+  it("submits the concurrent run limit chosen for a recurring schedule", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Daily review",
+          repositories: singleRepository,
+          model: TEST_MODELS.reasoning,
+          scheduleCron: "0 9 * * *",
+          scheduleTz: "UTC",
+          maxConcurrentRuns: 3,
+          instructions: "Review the repo.",
+        }}
+      />
+    );
+
+    const concurrentRuns = screen.getByRole("combobox", { name: "Concurrent runs" });
+    expect(concurrentRuns).toHaveTextContent("Up to 3");
+    await user.click(concurrentRuns);
+    await user.click(await screen.findByRole("option", { name: "Up to 10" }));
+    fireEvent.submit(container.querySelector("form")!);
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ maxConcurrentRuns: 10 }));
+  });
+
+  it("neither shows nor submits a concurrent run limit for an event-triggered automation", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Review PRs",
+          repositories: singleRepository,
+          model: TEST_MODELS.reasoning,
+          instructions: "Review incoming PRs.",
+          triggerType: "github_event",
+          eventType: "pull_request.opened",
+          triggerConfig: { conditions: [] },
+        }}
+      />
+    );
+
+    expect(screen.queryByRole("combobox", { name: "Concurrent runs" })).not.toBeInTheDocument();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("maxConcurrentRuns");
+  });
+
+  it("submits cancelInProgress after replacing the run in progress is switched on", async () => {
+    const user = userEvent.setup();
     const onSubmit = vi.fn();
     const { container } = render(
       <AutomationForm
@@ -670,6 +726,133 @@ describe("automation cron submission", () => {
           name: "Review PRs",
           repositories: singleRepository,
           model: "openai/gpt-5.4",
+          instructions: "Review incoming PRs.",
+          triggerType: "github_event",
+          eventType: "pull_request.synchronize",
+          triggerConfig: { conditions: [] },
+        }}
+      />
+    );
+
+    const toggle = screen.getByRole("switch", { name: "Replace the run in progress" });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    fireEvent.submit(container.querySelector("form")!);
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ cancelInProgress: true }));
+  });
+
+  it("neither shows nor submits cancelInProgress for a schedule-triggered automation", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Daily review",
+          repositories: singleRepository,
+          model: "openai/gpt-5.4",
+          scheduleCron: "0 9 * * *",
+          scheduleTz: "UTC",
+          instructions: "Review the repo.",
+        }}
+      />
+    );
+
+    expect(
+      screen.queryByRole("switch", { name: "Replace the run in progress" })
+    ).not.toBeInTheDocument();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("cancelInProgress");
+  });
+
+  it("submits a trimmed commit status context for a PR Updated automation", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Review PRs",
+          repositories: singleRepository,
+          model: "openai/gpt-5.4",
+          instructions: "Review incoming PRs.",
+          triggerType: "github_event",
+          eventType: "pull_request.synchronize",
+          triggerConfig: { conditions: [] },
+        }}
+      />
+    );
+
+    await user.type(screen.getByLabelText("Commit status"), "  open-inspect ");
+    fireEvent.submit(container.querySelector("form")!);
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ commitStatusContext: "open-inspect" })
+    );
+  });
+
+  it("hides the commit status for PR Closed and clears a stored one on submit", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Close out",
+          repositories: singleRepository,
+          model: "openai/gpt-5.4",
+          instructions: "Tidy up.",
+          triggerType: "github_event",
+          eventType: "pull_request.closed",
+          triggerConfig: { conditions: [] },
+          commitStatusContext: "open-inspect",
+        }}
+      />
+    );
+
+    expect(screen.queryByLabelText("Commit status")).not.toBeInTheDocument();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ commitStatusContext: null }));
+  });
+
+  it("submits no commit status context for a schedule automation", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Daily review",
+          repositories: singleRepository,
+          model: "openai/gpt-5.4",
+          scheduleCron: "0 9 * * *",
+          scheduleTz: "UTC",
+          instructions: "Review the repo.",
+        }}
+      />
+    );
+
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("commitStatusContext");
+  });
+
+  it("neither shows nor submits launch retries for an event-triggered automation", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Review PRs",
+          repositories: singleRepository,
+          model: TEST_MODELS.reasoning,
           instructions: "Review incoming PRs.",
           triggerType: "github_event",
           eventType: "pull_request.opened",
@@ -694,7 +877,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Review PRs",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Review incoming PRs.",
           triggerType: "github_event",
           eventType: "pull_request.opened",
@@ -720,7 +903,7 @@ describe("automation cron submission", () => {
         initialValues={{
           name: "Review PRs",
           repositories: singleRepository,
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Review incoming PRs.",
           triggerType: "github_event",
           eventType: "pull_request.opened",
@@ -739,7 +922,7 @@ describe("automation cron submission", () => {
 describe("environment binding", () => {
   const scheduleBase = {
     name: "Workspace review",
-    model: "openai/gpt-5.4",
+    model: TEST_MODELS.reasoning,
     scheduleCron: "0 9 * * 1",
     scheduleTz: "UTC",
     instructions: "Review the workspace.",
@@ -1013,7 +1196,7 @@ describe("environment binding", () => {
 describe("repository selection", () => {
   const scheduleBase = {
     name: "Weekly review",
-    model: "openai/gpt-5.4",
+    model: TEST_MODELS.reasoning,
     scheduleCron: "0 9 * * 1",
     scheduleTz: "UTC",
     instructions: "Review the repos.",
@@ -1206,7 +1389,7 @@ describe("repository selection", () => {
         onSubmit={vi.fn()}
         initialValues={{
           name: "Review new PRs",
-          model: "openai/gpt-5.4",
+          model: TEST_MODELS.reasoning,
           instructions: "Review incoming PRs.",
         }}
       />
@@ -1281,7 +1464,7 @@ describe("slack_event automation", () => {
   const slackBase = {
     name: "Triage Slack reports",
     repositories: singleRepository,
-    model: "openai/gpt-5.4",
+    model: TEST_MODELS.reasoning,
     instructions: "Triage the reported issue.",
     triggerType: "slack_event" as const,
   };
@@ -1496,7 +1679,7 @@ describe("instructions character counter", () => {
   const baseInitialValues = {
     name: "Daily review",
     repositories: singleRepository,
-    model: "openai/gpt-5.4",
+    model: TEST_MODELS.reasoning,
     scheduleCron: "0 9 * * *",
     scheduleTz: "UTC",
   };
@@ -1543,7 +1726,7 @@ describe("model normalization", () => {
   const baseInitialValues = {
     name: "Daily review",
     repositories: singleRepository,
-    model: "openai/gpt-5.4",
+    model: TEST_MODELS.reasoning,
     scheduleCron: "0 9 * * *",
     scheduleTz: "UTC",
     instructions: "Review the repo.",
@@ -1565,38 +1748,38 @@ describe("model normalization", () => {
   };
 
   it("coerces a disabled initial model to an enabled one before submit", () => {
-    const onSubmit = submitForm({ model: "anthropic/claude-opus-4-8" });
+    const onSubmit = submitForm({ model: TEST_MODELS.codex });
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][0].model).toBe("openai/gpt-5.4");
+    expect(onSubmit.mock.calls[0][0].model).toBe(TEST_MODELS.reasoning);
   });
 
   it("leaves an enabled initial model untouched", () => {
-    const onSubmit = submitForm({ model: "openai/gpt-5.4" });
-    expect(onSubmit.mock.calls[0][0].model).toBe("openai/gpt-5.4");
+    const onSubmit = submitForm({ model: TEST_MODELS.reasoning });
+    expect(onSubmit.mock.calls[0][0].model).toBe(TEST_MODELS.reasoning);
   });
 
   it("prefers the enabled default when the initial model is disabled", () => {
-    enabledModelsValue = [DEFAULT_MODEL, "openai/gpt-5.4"];
-    const onSubmit = submitForm({ model: "anthropic/claude-opus-4-8" });
+    enabledModelsValue = [DEFAULT_MODEL, TEST_MODELS.reasoning];
+    const onSubmit = submitForm({ model: TEST_MODELS.codex });
     expect(onSubmit.mock.calls[0][0].model).toBe(DEFAULT_MODEL);
   });
 
   it("drops a reasoning effort the coerced model does not support", () => {
-    // gpt-5.4 supports none/low/medium/high/xhigh but not "max".
-    const onSubmit = submitForm({ model: "anthropic/claude-opus-4-8", reasoningEffort: "max" });
-    expect(onSubmit.mock.calls[0][0].model).toBe("openai/gpt-5.4");
+    // noop/reasoning supports low/high but not "max".
+    const onSubmit = submitForm({ model: TEST_MODELS.codex, reasoningEffort: "max" });
+    expect(onSubmit.mock.calls[0][0].model).toBe(TEST_MODELS.reasoning);
     expect(onSubmit.mock.calls[0][0].reasoningEffort).toBeNull();
   });
 
   it("keeps a reasoning effort the coerced model supports", () => {
-    const onSubmit = submitForm({ model: "anthropic/claude-opus-4-8", reasoningEffort: "high" });
-    expect(onSubmit.mock.calls[0][0].model).toBe("openai/gpt-5.4");
+    const onSubmit = submitForm({ model: TEST_MODELS.codex, reasoningEffort: "high" });
+    expect(onSubmit.mock.calls[0][0].model).toBe(TEST_MODELS.reasoning);
     expect(onSubmit.mock.calls[0][0].reasoningEffort).toBe("high");
   });
 
   it("does not submit while enabled models are still loading", () => {
     loadingModelsValue = true;
-    const onSubmit = submitForm({ model: "anthropic/claude-opus-4-8" });
+    const onSubmit = submitForm({ model: TEST_MODELS.codex });
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
@@ -1607,7 +1790,7 @@ describe("model normalization", () => {
         mode="edit"
         submitting={false}
         onSubmit={vi.fn()}
-        initialValues={{ ...baseInitialValues, model: "anthropic/claude-opus-4-8" }}
+        initialValues={{ ...baseInitialValues, model: TEST_MODELS.codex }}
       />
     );
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
@@ -1618,7 +1801,7 @@ describe("agent harness", () => {
   const baseInitialValues = {
     name: "Daily review",
     repositories: singleRepository,
-    model: "openai/gpt-5.4",
+    model: TEST_MODELS.reasoning,
     scheduleCron: "0 9 * * *",
     scheduleTz: "UTC",
     instructions: "Review the repo.",
@@ -1710,7 +1893,7 @@ describe("agent harness", () => {
 
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
       harness: DEFAULT_HARNESS,
-      model: "openai/gpt-5.4",
+      model: TEST_MODELS.reasoning,
     });
   });
 

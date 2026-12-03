@@ -1,6 +1,7 @@
 import { isValidTimeZone, validateAutomationCron } from "@open-inspect/shared/cron";
 import {
   conditionRegistry,
+  githubEventSupportsCommitStatus,
   hasSlackActorIncludeList,
   hasValidSlackChannelCondition,
   triggerSources,
@@ -10,6 +11,7 @@ import {
   type TriggerConfig,
 } from "@open-inspect/shared/triggers";
 import {
+  DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
   MAX_AUTOMATION_NAME_LENGTH,
   validateAutomationTargetCounts,
   type Automation,
@@ -39,6 +41,14 @@ export interface AutomationFormValues {
   scheduleTz?: string;
   /** Launch retries; submitted for schedule triggers only. */
   maxRetries?: number;
+  /** Sandbox timeout override for every trigger type; null inherits. */
+  sandboxTimeoutMs?: number | null;
+  /** Firings allowed in flight at once; submitted for recurring schedule triggers only. */
+  maxConcurrentRuns?: number;
+  /** GitHub event triggers only: a new event cancels the run in progress for the same key. */
+  cancelInProgress?: boolean;
+  /** GitHub PR-event triggers only: commit status context, or null to post none. */
+  commitStatusContext?: string | null;
   instructions: string;
   triggerType: AutomationTriggerType;
   eventType?: string;
@@ -54,10 +64,15 @@ export interface AutomationTriggerDraft {
   scheduleOnceAt: string;
   scheduleTz: string;
   maxRetries: number;
+  maxConcurrentRuns: number;
   eventType: string;
   conditions: TriggerCondition[];
   /** Slack triggers only: let other bots' messages trigger the automation. */
   includeBotMessages: boolean;
+  /** GitHub event triggers only: a new event replaces the run in progress. */
+  cancelInProgress: boolean;
+  /** GitHub PR-event triggers only: commit status context; empty posts none. */
+  commitStatusContext: string;
   sentryClientSecret: string;
 }
 
@@ -65,6 +80,8 @@ export interface AutomationAgentDraft {
   harness: HarnessId;
   model: string;
   reasoningEffort: string;
+  /** Time budget override for each run; null inherits the repository's sandbox timeout. */
+  sandboxTimeoutMs: number | null;
 }
 
 export interface AutomationFormDraft {
@@ -130,15 +147,19 @@ export function createAutomationFormDraft(
         initialValues.scheduleOnceAt != null ? toLocalDateTime(initialValues.scheduleOnceAt) : "",
       scheduleTz: initialValues.scheduleTz ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       maxRetries: initialValues.maxRetries ?? 0,
+      maxConcurrentRuns: initialValues.maxConcurrentRuns ?? DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
       eventType: initialValues.eventType ?? "",
       conditions: initialValues.triggerConfig?.conditions ?? [],
       includeBotMessages: initialValues.triggerConfig?.slack?.includeBotMessages === true,
+      cancelInProgress: initialValues.cancelInProgress === true,
+      commitStatusContext: initialValues.commitStatusContext ?? "",
       sentryClientSecret: "",
     },
     agent: {
       harness,
       model: initialValues.model ?? DEFAULT_MODEL,
       reasoningEffort: initialValues.reasoningEffort ?? "",
+      sandboxTimeoutMs: initialValues.sandboxTimeoutMs ?? null,
     },
   };
 }
@@ -157,6 +178,10 @@ export function automationToFormValues(automation: Automation): InitialAutomatio
     scheduleTz: automation.scheduleTz,
     scheduleOnceAt: automation.scheduleOnceAt ?? undefined,
     maxRetries: automation.maxRetries,
+    sandboxTimeoutMs: automation.sandboxTimeoutMs,
+    maxConcurrentRuns: automation.maxConcurrentRuns,
+    cancelInProgress: automation.cancelInProgress,
+    commitStatusContext: automation.commitStatusContext,
     instructions: automation.instructions,
     triggerType: automation.triggerType,
     eventType: automation.eventType ?? undefined,
@@ -441,6 +466,7 @@ function buildSubmissionValues({
     reasoningEffort:
       effectiveReasoningEffort(draft.agent.harness, resolvedModel, draft.agent.reasoningEffort) ||
       null,
+    sandboxTimeoutMs: draft.agent.sandboxTimeoutMs,
     instructions: draft.instructions.trim(),
     triggerType: draft.trigger.type,
     providerSelections: draft.providerSelections,
@@ -452,7 +478,10 @@ function buildSubmissionValues({
       maxRetries: draft.trigger.maxRetries,
       ...(draft.trigger.scheduleMode === "once"
         ? { scheduleOnceAt }
-        : { scheduleCron: draft.trigger.scheduleCron }),
+        : {
+            scheduleCron: draft.trigger.scheduleCron,
+            maxConcurrentRuns: draft.trigger.maxConcurrentRuns,
+          }),
       scheduleTz:
         mode === "create" && draft.trigger.scheduleMode === "once"
           ? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -465,6 +494,16 @@ function buildSubmissionValues({
     values.triggerConfig.slack = { includeBotMessages: true };
   }
   if (draft.trigger.eventType) values.eventType = draft.trigger.eventType;
+  if (draft.trigger.type === "github_event") {
+    values.cancelInProgress = draft.trigger.cancelInProgress;
+    // Sent as null when the event cannot carry one, so switching a reporting
+    // automation to another event clears its context instead of being refused.
+    const commitStatusContext = draft.trigger.commitStatusContext.trim();
+    values.commitStatusContext =
+      githubEventSupportsCommitStatus(draft.trigger.eventType) && commitStatusContext
+        ? commitStatusContext
+        : null;
+  }
   if (draft.trigger.type === "sentry" && mode === "create") {
     values.sentryClientSecret = draft.trigger.sentryClientSecret.trim();
   }

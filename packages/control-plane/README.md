@@ -307,6 +307,7 @@ request-lifetime durability window and makes retries safe across all providers.
 | `/automations/:id/trigger`        | POST   | Fire now → `201 {invocationId, runs}`, `409` at the concurrent run limit |
 | `/automations/:id/invocations`    | GET    | Run history: one entry per firing, with child runs                       |
 | `/automations/:id/runs/:runId`    | GET    | Get one run                                                              |
+| `/automations/:id/stats`          | GET    | Last 30 days: runs, failed, skipped, spend per day, merged PRs           |
 | `/automations/:id/regenerate-key` | POST   | Rotate a webhook automation's API key                                    |
 
 An automation targets repositories (`repositories: [{repoOwner, repoName, baseBranch?}]`) and/or
@@ -833,7 +834,11 @@ Two independent checks bound what a token can do, and both must pass:
   its requirements is decided by permissions a token may be granted. Each requirement is checked on
   its own, so a requirement decided by ownership (collaborator or visibility management) or by team
   membership is refused even beside a grantable permission. A grant can therefore always narrow what
-  an opted-in route allows.
+  an opted-in route allows. A route every active user may call (`active-global`) has no requirement
+  a grant could narrow, so its opt-in must carry its own grantable permissions,
+  `personalAccessTokens: { accept: true, requires: [...] }`, which apply to a token alone; browser
+  users and services are admitted as before. `/me/teams` and `/model-preferences` require
+  `sessions.create` this way.
 - **The token holds the permission.** Admission loads the owner's effective authorization as usual,
   then narrows its permissions to the intersection with the token's grant. Every downstream
   permission, scoped-permission, and resource check reads the narrowed set, so a token never exceeds
@@ -848,6 +853,10 @@ pins this list, so adding to it is a visible change:
 - a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive}` and
   `PATCH /sessions/:id/title`
 - reading child sessions: `GET /sessions/:id/children` and `/sessions/:id/children/:childId`
+- what a new session is started from: `GET /me/teams` and `GET /model-preferences`, which a token
+  reaches only with `sessions.create`, and `GET /repos` and `GET /environments`. For a token,
+  `/me/teams` reports only capabilities it can act on: no team management, team repositories only
+  with `repositories.read`, and `canListAllTeams` only with `sessions.read`
 - reading automations: `GET /automations` and `/automations/:id{,/invocations,/runs/:runId}`
 - reading skills: `GET /skills` and `/skills/:id`
 - reading the analytics dashboard: `GET /analytics/dashboard`

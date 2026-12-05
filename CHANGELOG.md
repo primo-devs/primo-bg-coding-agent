@@ -2,6 +2,46 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 4, 2026
+
+**Connect LLM providers in Settings.** Connect each model provider with a subscription or an API key
+under **Settings > Model Providers**. See
+[Model providers](packages/docs/content/docs/models/provider-accounts.mdx).
+
+**One default connection per provider.** The separate unattended setting is replaced by a single
+default connection (a subscription account or an API key); providers that used the API key for
+unattended sessions keep using it once a key is connected.
+
+**Provider API keys are no longer scoped secrets.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`XAI_API_KEY`, `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, and `KIMI_API_KEY` are
+reserved: global, team, repository, and environment secrets can no longer use them, and existing
+ones are ignored.
+
+**Removed deploy-time Anthropic key.** The Terraform `anthropic_api_key` variable, the Modal
+`llm-api-keys` secret, `TF_VAR_anthropic_api_key`, and the AWS control plane `ANTHROPIC_API_KEY`
+secret are no longer used; Terraform does not delete an existing Modal `llm-api-keys` secret, so
+remove that leftover secret from Modal yourself. Slack and Linear classifier keys
+(`CLASSIFICATION_*` and the bot `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` bindings) are unchanged in this
+release.
+
+**Upgrade note.** Remove `anthropic_api_key` from your `terraform.tfvars` and workflows, then
+re-enter the Anthropic key under **Settings > Model Providers**. For keys saved as scoped secrets,
+an administrator can run the migration once from **Settings > Migrations** (**Preview** shows the
+result first). It copies them into the provider store with the global value winning, reports and
+skips conflicting scoped values, and deletes the originals that migrated.
+
+## December 3, 2026
+
+**Simplified MCP server setup.** A remote MCP server that uses each user's OAuth connection now
+needs only its URL. OpenInspect reads the OAuth issuer and resource from the server's own metadata
+when you save, shows the issuer read-only, and rejects the save with an explanation if the metadata
+is missing or names a different resource. See
+[MCP servers](packages/docs/content/docs/configure/mcp-servers.mdx).
+
+**agent-browser 0.45.0 in sandboxes.** Sandboxes move from agent-browser 0.37.0 to 0.45.0, which no
+longer reports "✓ Done" for a dropdown choice that never took effect or for a command given no
+target.
+
 ## November 30, 2026
 
 **Run the web app on your AWS instance.** Setting `web` in the AWS Terraform environment runs the

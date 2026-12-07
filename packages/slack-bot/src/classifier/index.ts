@@ -6,41 +6,20 @@
  * channel information.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
 import type { Env, ThreadContext, ClassificationResult } from "../types";
-import { buildRepoDescriptions } from "./repos";
-import { buildEnvironmentDescriptions } from "./environments";
 import { loadTargetCatalog, type TargetCatalog } from "./catalog";
 import { matchTargetId, resolveChannelTargets, resolveRoutingRuleTargets } from "./routing";
+import { requestSlackClassification, type ClassifyRouteOutcome } from "./classify-route";
+import { buildClassificationPrompt } from "./prompt";
 import { escapeMrkdwnText } from "@open-inspect/shared/slack";
-import {
-  CLASSIFICATION_REQUEST_TIMEOUT_MS,
-  buildClassificationMessagesRequest,
-  callOpenAIStructured,
-  extractClassificationToolInput,
-  resolveClassificationTarget,
-  type ClassificationTarget,
-} from "@open-inspect/shared/classification";
-import {
-  NO_REPOSITORY_TARGET_VALUE,
-  targetId,
-  targetLabel,
-  targetValue,
-  type SlackSessionTarget,
-} from "../targets";
+import { targetId, targetLabel, targetValue, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
 import { PRIMO_CLASSIFIER_INSTRUCTIONS } from "./primo-classifier-instructions";
 import { withPrimoDefaultTarget } from "./primo-default-target";
 
 const log = createLogger("classifier");
-const CLASSIFY_TARGET_TOOL_NAME = "classify_target";
-const CONFIDENCE_LEVELS = [
-  "high",
-  "medium",
-  "low",
-] as const satisfies readonly ClassificationResult["confidence"][];
 
+<<<<<<< HEAD
 const CLASSIFY_TARGET_TOOL: Anthropic.Messages.Tool = {
   name: CLASSIFY_TARGET_TOOL_NAME,
   description:
@@ -169,6 +148,10 @@ const llmResponseSchema = z.object({
     )
     .transform((values) => [...new Set(values)]),
 });
+=======
+/** Sends a prompt to the classification model; the control plane in production. */
+export type ClassifyPrompt = (prompt: string, traceId?: string) => Promise<ClassifyRouteOutcome>;
+>>>>>>> upstream/main
 
 /**
  * Routes over one target catalog, then validates and resolves model output.
@@ -176,7 +159,7 @@ const llmResponseSchema = z.object({
 export class RepoClassifier {
   constructor(
     private readonly env: Env,
-    private readonly callModel: (target: ClassificationTarget, prompt: string) => Promise<unknown>
+    private readonly classifyPrompt: ClassifyPrompt
   ) {}
 
   /**
@@ -300,83 +283,89 @@ export class RepoClassifier {
       return channelRouted;
     }
 
-    // Use LLM for classification
-    const offerPicker = (
-      e: unknown,
-      provider?: ClassificationTarget["provider"]
-    ): ClassificationResult => {
-      log.error("classifier.classify", {
+    // Use the classification model, through the control plane.
+    const prompt = buildClassificationPrompt(message, catalog, context);
+    const outcome = await this.classifyPrompt(prompt, traceId);
+
+    if (!outcome.ok) {
+      const configuration = outcome.kind === "configuration";
+      // A configuration error is an admin's to fix and is surfaced in the
+      // thread; anything else falls back silently, so it logs at error level.
+      const fields = {
         trace_id: traceId,
         method: "llm",
-        provider,
         outcome: "error",
-        error: e instanceof Error ? e : new Error(String(e)),
+        error_code: outcome.code,
         channel_id: context?.channelId,
-      });
+      };
+      if (configuration) {
+        log.warn("classifier.classify", { ...fields, http_status: 409 });
+      } else {
+        log.error("classifier.classify", {
+          ...fields,
+          http_status: outcome.httpStatus,
+          error: outcome.error,
+        });
+      }
 
       return {
         target: null,
         confidence: "low",
-        reasoning:
-          "Could not classify a target from structured model output. Please pick one below.",
+        reasoning: "Could not classify a target automatically. Please pick one below.",
         // No basis to suggest specific targets on a classification failure;
         // the picker lets the user search the full list.
         alternatives: undefined,
         needsClarification: true,
         source: "llm",
+        // The control plane writes this for an admin; it renders as mrkdwn.
+        ...(configuration ? { adminNotice: escapeMrkdwnText(outcome.message) } : {}),
       };
-    };
-
-    let llmTarget: ClassificationTarget;
-    try {
-      llmTarget = resolveClassificationTarget(this.env);
-    } catch (e) {
-      return offerPicker(e);
     }
 
-    try {
-      const prompt = buildClassificationPrompt(message, catalog, context);
-      const payload = await this.callModel(llmTarget, prompt);
-      const parsed = llmResponseSchema.safeParse(payload);
-      if (!parsed.success) throw new Error("Invalid LLM response");
-      const llmResult = parsed.data;
+    const llmResult = outcome.output;
+    const matchedTarget = llmResult.targetId ? matchTargetId(llmResult.targetId, catalog) : null;
 
-      const matchedTarget = llmResult.targetId ? matchTargetId(llmResult.targetId, catalog) : null;
-
-      // Resolve alternatives, deduplicated and never repeating the match.
-      const alternatives: SlackSessionTarget[] = [];
-      for (const altId of llmResult.alternatives) {
-        const target = matchTargetId(altId, catalog);
-        if (
-          target &&
-          (!matchedTarget || targetValue(target) !== targetValue(matchedTarget)) &&
-          !alternatives.some((existing) => targetValue(existing) === targetValue(target))
-        ) {
-          alternatives.push(target);
-        }
+    // Resolve alternatives, deduplicated and never repeating the match.
+    const alternatives: SlackSessionTarget[] = [];
+    for (const altId of llmResult.alternatives) {
+      const target = matchTargetId(altId, catalog);
+      if (
+        target &&
+        (!matchedTarget || targetValue(target) !== targetValue(matchedTarget)) &&
+        !alternatives.some((existing) => targetValue(existing) === targetValue(target))
+      ) {
+        alternatives.push(target);
       }
-
-      return {
-        target: matchedTarget,
-        confidence: llmResult.confidence,
-        // Reasoning renders as mrkdwn and may quote target names or message
-        // text; escape it at composition like the deterministic stages do.
-        reasoning: escapeMrkdwnText(llmResult.reasoning),
-        alternatives: alternatives.length > 0 ? alternatives : undefined,
-        // A repository-less session can't be retargeted once a thread is bound
-        // to it, and the model tends to read "no repository named" as "no
-        // repository needed", so the user always confirms that choice; the
-        // picker offers it as the first quick pick.
-        needsClarification:
-          !matchedTarget ||
-          matchedTarget.kind === "none" ||
-          llmResult.confidence === "low" ||
-          (llmResult.confidence === "medium" && alternatives.length > 0),
-        source: "llm",
-      };
-    } catch (e) {
-      return offerPicker(e, llmTarget.provider);
     }
+
+    log.info("classifier.classify", {
+      trace_id: traceId,
+      method: "llm",
+      outcome: "success",
+      provider: outcome.provider,
+      model: outcome.model,
+      confidence: llmResult.confidence,
+      channel_id: context?.channelId,
+    });
+
+    return {
+      target: matchedTarget,
+      confidence: llmResult.confidence,
+      // Reasoning renders as mrkdwn and may quote target names or message
+      // text; escape it at composition like the deterministic stages do.
+      reasoning: escapeMrkdwnText(llmResult.reasoning),
+      alternatives: alternatives.length > 0 ? alternatives : undefined,
+      // A repository-less session can't be retargeted once a thread is bound
+      // to it, and the model tends to read "no repository named" as "no
+      // repository needed", so the user always confirms that choice; the
+      // picker offers it as the first quick pick.
+      needsClarification:
+        !matchedTarget ||
+        matchedTarget.kind === "none" ||
+        llmResult.confidence === "low" ||
+        (llmResult.confidence === "medium" && alternatives.length > 0),
+      source: "llm",
+    };
   }
 }
 
@@ -384,6 +373,7 @@ export class RepoClassifier {
  * Create a new classifier instance.
  */
 export function createClassifier(env: Env): RepoClassifier {
+<<<<<<< HEAD
   // One lazy client per classifier's fixed environment. Deterministic routes
   // and OpenAI deployments never construct the SDK client.
   let client: Anthropic | undefined;
@@ -409,4 +399,9 @@ export function createClassifier(env: Env): RepoClassifier {
     return extractClassificationToolInput(response, CLASSIFY_TARGET_TOOL_NAME);
   });
   return withPrimoDefaultTarget(classifier, env);
+=======
+  return new RepoClassifier(env, (prompt, traceId) =>
+    requestSlackClassification(env, prompt, traceId)
+  );
+>>>>>>> upstream/main
 }

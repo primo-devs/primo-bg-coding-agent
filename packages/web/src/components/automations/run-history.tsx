@@ -10,6 +10,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChevronDownIcon, ChevronRightIcon } from "@/components/ui/icons";
+import { formatAnalyticsCost } from "@/lib/analytics";
 import { formatRepoLabel } from "@/lib/repo-label";
 import { useEnvironments } from "@/hooks/use-environments";
 import {
@@ -84,6 +85,28 @@ function RunReason({ run }: { run: AutomationRun }) {
   return null;
 }
 
+/** What a run's session and its sub-sessions cost; nothing without a readable session. */
+function RunCost({ cost }: { cost: number | null }) {
+  if (cost === null) return null;
+  return (
+    <span
+      className="text-xs font-medium tabular-nums text-foreground"
+      title="Session cost, with its sub-sessions"
+    >
+      <span className="sr-only">Cost </span>
+      {formatAnalyticsCost(cost)}
+    </span>
+  );
+}
+
+/** A fan-out firing's cost: its runs' readable session costs, or null when none has one. */
+function invocationCost(invocation: AutomationInvocation): number | null {
+  const costs = invocation.runs.flatMap((run) =>
+    run.sessionCost === null ? [] : [run.sessionCost]
+  );
+  return costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null;
+}
+
 /** How many launches a run has taken, once it has relaunched. */
 function RunAttempt({ run }: { run: AutomationRun }) {
   return run.attempt > 1 ? (
@@ -131,15 +154,30 @@ function SkippedInvocationRow({ invocation }: { invocation: AutomationInvocation
   );
 }
 
-/** A firing with one repository — today's single-row rendering, unchanged. */
-function SingleRunRow({ invocation }: { invocation: AutomationInvocation }) {
+/** A firing with one repository — flat row, optionally tagged with its repository. */
+function SingleRunRow({
+  invocation,
+  showRunRepository,
+}: {
+  invocation: AutomationInvocation;
+  showRunRepository: boolean;
+}) {
   const run = invocation.runs[0];
   const duration = formatDuration(run.startedAt, run.completedAt);
+  const repoLabel =
+    showRunRepository && run.repoOwner && run.repoName
+      ? formatRepoLabel(run.repoOwner, run.repoName)
+      : null;
   return (
     <div className="px-4 py-3">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2 min-w-0">
           {statusBadge(run.status)}
+          {repoLabel && (
+            <span className="text-xs font-medium text-muted-foreground truncate max-w-[40%]">
+              {repoLabel}
+            </span>
+          )}
           {run.sessionTitle && (
             <span className="text-sm text-foreground truncate">{run.sessionTitle}</span>
           )}
@@ -150,6 +188,7 @@ function SingleRunRow({ invocation }: { invocation: AutomationInvocation }) {
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <RunCost cost={run.sessionCost} />
           <span className="text-xs text-muted-foreground">{firedAtLabel(invocation)}</span>
           {run.sessionId && (
             <Link
@@ -198,15 +237,18 @@ function TargetRunRow({
         )}
         <RunReason run={run} />
       </div>
-      {run.sessionId && (
-        <Link
-          href={`/session/${run.sessionId}`}
-          aria-label={`View session for ${repoLabel}`}
-          className="text-xs text-accent hover:underline shrink-0 mt-0.5"
-        >
-          View session
-        </Link>
-      )}
+      <div className="flex items-center gap-2 shrink-0 mt-0.5">
+        <RunCost cost={run.sessionCost} />
+        {run.sessionId && (
+          <Link
+            href={`/session/${run.sessionId}`}
+            aria-label={`View session for ${repoLabel}`}
+            className="text-xs text-accent hover:underline"
+          >
+            View session
+          </Link>
+        )}
+      </div>
     </div>
   );
 }
@@ -247,7 +289,10 @@ function FanOutInvocationRow({
           <span className="text-xs text-muted-foreground">{formatRunCounts(invocation.runs)}</span>
           {duration && <span className="text-xs text-muted-foreground">{duration}</span>}
         </div>
-        <span className="text-xs text-muted-foreground shrink-0">{firedAtLabel(invocation)}</span>
+        <span className="flex items-center gap-2 shrink-0">
+          <RunCost cost={invocationCost(invocation)} />
+          <span className="text-xs text-muted-foreground">{firedAtLabel(invocation)}</span>
+        </span>
       </button>
       {expanded && (
         <div className="mt-3 space-y-1 border-t border-border-muted pt-3">
@@ -297,17 +342,35 @@ interface RunHistoryProps {
   invocations: AutomationInvocation[];
   total: number;
   loading: boolean;
+  showRunRepository?: boolean;
   onLoadMore?: () => void;
   hasMore: boolean;
 }
 
-export function RunHistory({ invocations, total, loading, onLoadMore, hasMore }: RunHistoryProps) {
+export function RunHistory({
+  invocations,
+  total,
+  loading,
+  showRunRepository = false,
+  onLoadMore,
+  hasMore,
+}: RunHistoryProps) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const { environments } = useEnvironments();
   // Falls back to the raw id when the environment was renamed away or deleted
   // — history rows must stay identifiable.
   const environmentName = (environmentId: string) =>
     environments.find((environment) => environment.id === environmentId)?.name ?? environmentId;
+
+  // Labels follow the firing-time snapshots, so history stays identifiable after targets are edited.
+  const snapshotRepos = new Set(
+    invocations.flatMap((invocation) =>
+      invocation.runs.flatMap((run) =>
+        run.repoOwner && run.repoName ? [`${run.repoOwner}/${run.repoName}`] : []
+      )
+    )
+  );
+  const showRepositoryLabels = showRunRepository || snapshotRepos.size > 1;
 
   if (!loading && invocations.length === 0) {
     return (
@@ -340,7 +403,13 @@ export function RunHistory({ invocations, total, loading, onLoadMore, hasMore }:
             );
           }
           if (invocation.runs.length === 1) {
-            return <SingleRunRow key={invocation.id} invocation={invocation} />;
+            return (
+              <SingleRunRow
+                key={invocation.id}
+                invocation={invocation}
+                showRunRepository={showRepositoryLabels}
+              />
+            );
           }
           return <SkippedInvocationRow key={invocation.id} invocation={invocation} />;
         })}

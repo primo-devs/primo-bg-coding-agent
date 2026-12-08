@@ -10,6 +10,7 @@ import {
   repositoriesInputSchema,
   repositoryInputSchema,
 } from "./repositories";
+import type { AnalyticsDays } from "./analytics";
 import type { RepositoryInput, RepositoryRef } from "./repositories";
 import { modelProviderSelectionsSchema } from "./provider-accounts";
 import { isEnvironmentId } from "./environments";
@@ -126,25 +127,39 @@ export const AUTOMATION_RUN_SUPERSEDED_SKIP_REASON = "superseded";
 
 /**
  * Validate target-count rules shared by automation clients and the API.
- * Repository-scoped triggers bind to exactly one repository and no
- * environments; fan-out is schedule-only; both target kinds share one cap.
+ * Repository-scoped triggers require repositories and cannot target
+ * environments: `github_event` accepts one or more repositories (matching
+ * incoming events on any selected repository), while `linear_event` binds to
+ * exactly one. Multi-target fan-out across repositories and environments is
+ * schedule-only; all target kinds share one cap.
  */
 export function validateAutomationTargetCounts(
   triggerType: AutomationTriggerType,
   repositoryCount: number,
   environmentCount: number
 ): string | null {
-  if ((triggerType === "github_event" || triggerType === "linear_event") && repositoryCount === 0) {
+  if (triggerType === "github_event" && repositoryCount === 0) {
+    return "GitHub event triggers require at least one repository";
+  }
+  if (triggerType === "linear_event" && repositoryCount === 0) {
     return "Repository-scoped triggers require exactly one repository";
   }
   if ((triggerType === "github_event" || triggerType === "linear_event") && environmentCount > 0) {
     return "Repository-scoped triggers cannot target environments";
   }
-  if (repositoryCount + environmentCount > 1 && triggerType !== "schedule") {
-    return "Multi-target selections require a schedule trigger";
+  if (
+    repositoryCount + environmentCount > 1 &&
+    triggerType !== "schedule" &&
+    triggerType !== "github_event"
+  ) {
+    return environmentCount > 0
+      ? "Multi-target selections require a schedule trigger"
+      : "Multi-repository selections require a schedule or GitHub event trigger";
   }
   if (repositoryCount + environmentCount > MAX_AUTOMATION_REPOSITORIES) {
-    return `At most ${MAX_AUTOMATION_REPOSITORIES} repositories and environments combined`;
+    return triggerType === "github_event"
+      ? `At most ${MAX_AUTOMATION_REPOSITORIES} repositories`
+      : `At most ${MAX_AUTOMATION_REPOSITORIES} repositories and environments combined`;
   }
   return null;
 }
@@ -404,6 +419,11 @@ export interface AutomationRun {
   sessionTitle: string | null;
   artifactSummary: string | null;
   /**
+   * What the run's session and the sub-sessions the viewer may read have cost so far, in USD.
+   * Null without a readable session.
+   */
+  sessionCost: number | null;
+  /**
    * Repository snapshot taken at firing time — history never depends on the
    * live selection. Null for repo-less runs and legacy session-less rows.
    */
@@ -456,6 +476,32 @@ export interface ListAutomationInvocationsResponse {
   invocations: AutomationInvocation[];
   /** Counts invocations (each firing is one row regardless of fan-out width). */
   total: number;
+}
+
+/** Days `GET /automations/:id/stats` covers, counting back from now. */
+export const AUTOMATION_STATS_DAYS: AnalyticsDays = 30;
+
+/** Spend booked on one UTC day, split by the outcome of the run it belongs to. */
+export interface AutomationStatsDay {
+  /** `YYYY-MM-DD`, UTC. */
+  date: string;
+  completedCost: number;
+  failedCost: number;
+}
+
+/** `GET /automations/:id/stats` response: the automation's last {@link AUTOMATION_STATS_DAYS} days. */
+export interface AutomationStatsResponse {
+  window: { startAt: number; endAt: number };
+  /** Runs started in the window; skipped runs are counted separately. */
+  runs: number;
+  /** Runs that failed or were denied authorization. */
+  failedRuns: number;
+  /** Runs and firings skipped without doing work. */
+  skippedRuns: number;
+  /** Pull requests from the automation's sessions merged in the window. */
+  mergedPullRequests: number;
+  /** Days with spend, oldest first; days without spend are omitted. */
+  daily: AutomationStatsDay[];
 }
 
 /** `POST /webhooks/automation/:id` response. */

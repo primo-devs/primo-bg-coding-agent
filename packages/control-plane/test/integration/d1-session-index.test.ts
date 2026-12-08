@@ -89,6 +89,7 @@ describe("D1 SessionIndexStore", () => {
         provider: "anthropic",
         auth_mode: "api_key",
         provider_account_id: null,
+        api_key_account_id: null,
         selection_source: "api_key_fallback",
         inherited_from_session_id: null,
         created_at: now,
@@ -98,6 +99,7 @@ describe("D1 SessionIndexStore", () => {
         provider: "openai",
         auth_mode: "api_key",
         provider_account_id: null,
+        api_key_account_id: null,
         selection_source: "fallback_api_key",
         inherited_from_session_id: null,
         created_at: now,
@@ -107,14 +109,13 @@ describe("D1 SessionIndexStore", () => {
         provider: "xai",
         auth_mode: "api_key",
         provider_account_id: null,
+        api_key_account_id: null,
         selection_source: "unattended_policy",
         inherited_from_session_id: null,
         created_at: now,
       },
     ]);
-    await expect(store.getCompleteProviderAuth("session-provider-auth")).resolves.toEqual(
-      providerAuth
-    );
+    await expect(store.getProviderAuth("session-provider-auth")).resolves.toEqual(providerAuth);
     await expect(store.getProviderAuthForProvider("session-provider-auth", "xai")).resolves.toEqual(
       providerAuth[2]
     );
@@ -124,7 +125,42 @@ describe("D1 SessionIndexStore", () => {
     await expect(
       store.getProviderAuthForProvider("session-provider-auth", "anthropic")
     ).resolves.toEqual(providerAuth[0]);
-    await expect(store.getCompleteProviderAuth("missing-session")).rejects.toThrow(/incomplete/);
+  });
+
+  it("stores only the provider rows it is given, any subset including none", async () => {
+    const store = new SessionIndexStore(env.DB);
+    const base = {
+      ownerTeamId: null,
+      visibility: "workspace" as const,
+      title: null,
+      repoOwner: null,
+      repoName: null,
+      model: TEST_MODELS.default,
+      reasoningEffort: null,
+      baseBranch: null,
+      status: "created" as const,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    await store.create({ ...base, id: "no-rows" });
+    await expect(store.getProviderAuth("no-rows")).resolves.toEqual([]);
+    await store.create({ ...base, id: "empty-rows", providerAuth: [] });
+    await expect(store.getProviderAuth("empty-rows")).resolves.toEqual([]);
+    await expect(store.getProviderAuth("missing-session")).resolves.toEqual([]);
+
+    const pin = {
+      provider: "amazon-bedrock" as const,
+      authMode: "api_key" as const,
+      apiKeyAccountId: "a".repeat(32),
+      selectionSource: "explicit",
+    };
+    await store.create({ ...base, id: "one-pin", providerAuth: [pin] });
+    await expect(store.getProviderAuth("one-pin")).resolves.toEqual([pin]);
+    await expect(store.getProviderAuthForProvider("one-pin", "openai")).resolves.toBeNull();
+    await expect(store.getProviderAuthForProvider("one-pin", "amazon-bedrock")).resolves.toEqual(
+      pin
+    );
   });
 
   it("atomically admits only one concurrent terminal-child resume for one remaining slot", async () => {

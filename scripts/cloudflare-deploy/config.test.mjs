@@ -248,29 +248,28 @@ test("bot default models keep their previous defaults", () => {
   );
 });
 
-test("Primo Slack settings keep their own model, classifier credentials, and PR instruction", () => {
+test("Primo Slack settings deliver the classifier default only to the control plane", () => {
   const p = plan({
     SLACK_BOT_DEFAULT_MODEL: "openai/gpt-5.5",
     SLACK_CLASSIFICATION_MODEL: "claude-haiku-4-5",
+    SLACK_CLASSIFICATION_ANTHROPIC_API_KEY: "anthropic-key",
     SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED: "true",
     ENABLE_LINEAR_BOT: "true",
     LINEAR_CLIENT_ID: "l",
     LINEAR_CLIENT_SECRET: "l",
     LINEAR_WEBHOOK_SECRET: "l",
-    CLASSIFICATION_MODEL: "openai/gpt-5.4",
-    CLASSIFICATION_OPENAI_API_KEY: "openai-key",
-    CLASSIFICATION_REASONING_EFFORT: "low",
   });
   const slack = worker(p, "slack-bot");
   const linear = worker(p, "linear-bot");
   assert.equal(slack.wrangler.vars.DEFAULT_MODEL, "openai/gpt-5.5");
   assert.equal(slack.wrangler.vars.SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED, "true");
-  assert.equal(slack.wrangler.vars.CLASSIFICATION_MODEL, "claude-haiku-4-5");
-  assert.equal(slack.wrangler.vars.CLASSIFICATION_REASONING_EFFORT, undefined);
-  assert.equal(secretActions(slack).upload.ANTHROPIC_API_KEY, "anthropic-key");
-  assert.equal(linear.wrangler.vars.CLASSIFICATION_MODEL, "openai/gpt-5.4");
-  assert.equal(linear.wrangler.vars.CLASSIFICATION_REASONING_EFFORT, "low");
-  assert.equal(secretActions(linear).upload.OPENAI_API_KEY, "openai-key");
+  const cp = worker(p, "control-plane");
+  assert.equal(cp.wrangler.vars.SLACK_CLASSIFICATION_MODEL, "claude-haiku-4-5");
+  assert.equal(secretActions(cp).upload.SLACK_CLASSIFICATION_ANTHROPIC_API_KEY, "anthropic-key");
+  for (const bot of [slack, linear]) {
+    assert.equal(bot.wrangler.vars.SLACK_CLASSIFICATION_MODEL, undefined);
+    assert.equal(secretActions(bot).upload.SLACK_CLASSIFICATION_ANTHROPIC_API_KEY, undefined);
+  }
 });
 
 for (const bad of [

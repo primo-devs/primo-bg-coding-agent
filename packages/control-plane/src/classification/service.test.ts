@@ -92,6 +92,41 @@ describe("classifyForIntegration", () => {
     });
   });
 
+  it("keeps the deployed Slack classifier working until its model and key are configured", async () => {
+    settings(undefined);
+    mocks.getProviderConnections.mockResolvedValue([]);
+    const d = deps(clientsReturning({ ...OUTPUT, targetId: "acme/api" }));
+    d.env.SLACK_CLASSIFICATION_MODEL = "claude-haiku-4-5";
+    d.env.SLACK_CLASSIFICATION_ANTHROPIC_API_KEY = "legacy-key";
+
+    expect(await classifyForIntegration(d, "slack", "prompt")).toMatchObject({
+      ok: true,
+      model: "anthropic/claude-haiku-4-5",
+    });
+    expect(d.clients.anthropic).toHaveBeenCalledWith(
+      expect.objectContaining({ credential: { fields: { ANTHROPIC_API_KEY: "legacy-key" } } })
+    );
+    expect(await classifyForIntegration(d, "linear", "prompt")).toMatchObject({
+      code: "classification_not_configured",
+    });
+
+    settings({ classificationModel: "anthropic/claude-haiku-5-5" });
+    expect(await classifyForIntegration(d, "slack", "prompt")).toMatchObject({
+      code: "provider_not_connected",
+    });
+
+    mocks.getProviderConnections.mockResolvedValue([ANTHROPIC_KEY]);
+    expect(await classifyForIntegration(d, "slack", "prompt")).toMatchObject({
+      ok: true,
+      model: "anthropic/claude-haiku-5-5",
+    });
+    expect(d.clients.anthropic).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        credential: { fields: { ANTHROPIC_API_KEY: "sk-default", NOOP_API_KEY: "noop" } },
+      })
+    );
+  });
+
   it("uses an API-key pin with an account", async () => {
     settings({
       classificationModel: "anthropic/claude-haiku-5-5",

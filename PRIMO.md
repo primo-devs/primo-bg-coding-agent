@@ -39,11 +39,11 @@ growing the drift.
   applies the Postgres layer to pre-built images, and uses `PRIMO_SANDBOX_COMMAND` at the three
   Modal sandbox creation sites so Postgres starts before the supervisor. Sandboxes keep Modal's
   default runtime and resources; CPU and memory come from sandbox settings only.
-- **`packages/slack-bot/src/classifier/index.ts`** — 2 lines: imports
-  `PRIMO_CLASSIFIER_INSTRUCTIONS` and appends it to the Slack classifier prompt.
+- **`packages/slack-bot/src/classifier/prompt.ts`** adds `PRIMO_CLASSIFIER_INSTRUCTIONS` to the
+  prompt. **`classifier/index.ts`** wraps the classifier with the Primo fallback to `core`.
 - **`.github/workflows/deploy-cloudflare.yml`** — supplies Primo's Slack settings for production.
-- **`scripts/cloudflare-deploy/config.mjs`** — validates those settings and writes the bindings and
-  classifier credentials into the Slack Worker's Wrangler configuration.
+- **`scripts/cloudflare-deploy/config.mjs`** — passes the session defaults to the Slack Worker and
+  the classifier default and transitional Anthropic credential to the control plane.
 
 ### Lockfiles and misc
 
@@ -89,7 +89,11 @@ variable, read it in `scripts/cloudflare-deploy/config.mjs`, document it in
 Production defaults to `openai/gpt-5.5` for Slack sessions and `claude-haiku-4-5` for Slack
 classification, and enables the PR instruction. The corresponding GitHub variables are
 `SLACK_BOT_DEFAULT_MODEL`, `SLACK_CLASSIFICATION_MODEL`, and
-`SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED`.
+`SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED`. Slack and Linear have separate classification settings
+in the app. A model saved in Settings › Integrations › Slack takes precedence and uses a connected
+provider API key. Until a model is saved, the deployment default can use the existing
+`CLASSIFICATION_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY` GitHub secret if there is no connected
+Anthropic API key.
 
 ### Add a workflow of our own
 

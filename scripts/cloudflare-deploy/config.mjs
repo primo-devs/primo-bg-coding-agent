@@ -186,7 +186,8 @@ export function readSettings(env) {
     slackBotToken: str("SLACK_BOT_TOKEN"),
     slackSigningSecret: str("SLACK_SIGNING_SECRET"),
     slackBotDefaultModel: str("SLACK_BOT_DEFAULT_MODEL"),
-    slackClassificationModel: str("SLACK_CLASSIFICATION_MODEL"),
+    slackClassificationModel: trimmed("SLACK_CLASSIFICATION_MODEL"),
+    slackClassificationAnthropicApiKey: trimmed("SLACK_CLASSIFICATION_ANTHROPIC_API_KEY"),
     slackCodeChangePrInstructionEnabled: bool("SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED"),
 
     enableGithubBot: bool("ENABLE_GITHUB_BOT"),
@@ -279,50 +280,6 @@ function derived(s) {
   };
 }
 
-<<<<<<< HEAD
-export function classifierProvider(model) {
-  const matches = Object.entries(CLASSIFIER_MODEL_PATTERNS).filter(([, pattern]) =>
-    pattern.test(model)
-  );
-  return matches.length === 1 ? matches[0][0] : null;
-}
-
-function slackClassifierSettings(s) {
-  if (s.slackClassificationModel === "") return s;
-  const provider = classifierProvider(s.slackClassificationModel);
-  return {
-    ...s,
-    classificationModel: s.slackClassificationModel,
-    classifierProvider: provider,
-    classificationReasoningEffort: provider === "openai" ? s.classificationReasoningEffort : "",
-  };
-}
-
-function validateClassifier(s, inUse, modelVariable, fail) {
-  const provider = s.classifierProvider;
-  fail(
-    provider !== null,
-    `${modelVariable} must be an Anthropic id ("anthropic/..." or "claude-..."), an OpenAI id ("openai/..." or "gpt-..."), or a Bedrock id ("bedrock/<aws-region>/<inference-profile-id>").`
-  );
-  fail(
-    !inUse ||
-      provider !== "anthropic" ||
-      !blank(s.classificationAnthropicApiKey) ||
-      !blank(s.anthropicApiKey),
-    `CLASSIFICATION_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY must be non-blank when ${modelVariable} is an Anthropic model and a bot uses it.`
-  );
-  fail(
-    !inUse || provider !== "openai" || !blank(s.classificationOpenaiApiKey),
-    `CLASSIFICATION_OPENAI_API_KEY must be non-blank when ${modelVariable} is an OpenAI model and a bot uses it.`
-  );
-  fail(
-    !inUse || provider !== "bedrock" || !blank(s.classificationBedrockApiKey),
-    `CLASSIFICATION_BEDROCK_API_KEY must be non-blank when ${modelVariable} is a Bedrock model and a bot uses it.`
-  );
-}
-
-=======
->>>>>>> upstream/main
 function validate(s, errors) {
   const fail = (condition, message) => {
     if (!condition) errors.push(message);
@@ -416,33 +373,6 @@ function validate(s, errors) {
     );
   }
 
-<<<<<<< HEAD
-  // Classifier
-  const hasSlackOverride = s.slackClassificationModel !== "";
-  const classifierSettings = { ...s, classifierProvider: d.classifierProvider };
-  const slackClassifier = slackClassifierSettings(classifierSettings);
-  validateClassifier(
-    classifierSettings,
-    s.enableLinearBot || (s.enableSlackBot && !hasSlackOverride),
-    "CLASSIFICATION_MODEL",
-    fail
-  );
-  if (hasSlackOverride) {
-    validateClassifier(slackClassifier, s.enableSlackBot, "SLACK_CLASSIFICATION_MODEL", fail);
-  }
-  fail(
-    s.classificationReasoningEffort === "" ||
-      d.classifierProvider === "openai" ||
-      (s.enableSlackBot && slackClassifier.classifierProvider === "openai"),
-    "CLASSIFICATION_REASONING_EFFORT applies only to an OpenAI CLASSIFICATION_MODEL. Leave it blank for an Anthropic or Bedrock model."
-  );
-  fail(
-    s.classificationReasoningEffort === "" || /^[a-z]+$/.test(s.classificationReasoningEffort),
-    'CLASSIFICATION_REASONING_EFFORT must be blank or a lowercase OpenAI reasoning effort such as "low", with no surrounding whitespace.'
-  );
-
-=======
->>>>>>> upstream/main
   // Security secrets
   fail(
     (s.browserAuthSecret.match(/\S/g) ?? []).length >= 32,
@@ -749,6 +679,11 @@ function controlPlaneVars(s, artifact) {
 
 function controlPlaneSecrets(s) {
   return {
+    SLACK_CLASSIFICATION_ANTHROPIC_API_KEY: secret(
+      s.enableSlackBot && s.slackClassificationModel !== ""
+        ? s.slackClassificationAnthropicApiKey
+        : ""
+    ),
     // The existing operator-managed auth secret signs Better Auth state and
     // cookies in the control plane; the input keeps its legacy name.
     BROWSER_AUTH_SECRET: secret(s.browserAuthSecret),
@@ -867,13 +802,17 @@ export function planWorkers(s, resources) {
       durable_objects: { bindings: [{ name: "SESSION", class_name: "SessionDO" }] },
       migrations: controlPlaneMigrations(resources.controlPlaneMigrationTag),
       triggers: { crons: [...CONTROL_PLANE_CRONS] },
-      vars: controlPlaneVars(s, artifact),
+      vars: {
+        ...controlPlaneVars(s, artifact),
+        ...(s.enableSlackBot && s.slackClassificationModel !== ""
+          ? { SLACK_CLASSIFICATION_MODEL: s.slackClassificationModel }
+          : {}),
+      },
     },
     secrets: controlPlaneSecrets(s),
   });
 
   if (s.enableSlackBot) {
-    const classifier = slackClassifierSettings(s);
     workers.push({
       key: "slack-bot",
       packageDir: "packages/slack-bot",
@@ -902,21 +841,13 @@ export function planWorkers(s, resources) {
           DEPLOYMENT_NAME: s.deploymentName,
           APP_NAME: s.appName,
           DEFAULT_MODEL: s.slackBotDefaultModel,
-<<<<<<< HEAD
           SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED: String(s.slackCodeChangePrInstructionEnabled),
-          ...classifierVars(classifier),
-=======
->>>>>>> upstream/main
         },
       },
       secrets: {
         SLACK_BOT_TOKEN: secret(s.slackBotToken),
         SLACK_SIGNING_SECRET: secret(s.slackSigningSecret),
         SERVICE_AUTH_SECRET: secret(s.serviceAuthSecretSlackBot, "preserve"),
-<<<<<<< HEAD
-        ...classifierSecrets(classifier),
-=======
->>>>>>> upstream/main
       },
       retiredSecrets: RETIRED_CLASSIFIER_SECRETS,
     });

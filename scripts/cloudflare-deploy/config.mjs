@@ -34,7 +34,6 @@ export const DEFAULTS = Object.freeze({
   SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED: "false",
   GH_BOT_DEFAULT_MODEL: "anthropic/claude-haiku-5-5",
   LINEAR_BOT_DEFAULT_MODEL: "claude-sonnet-5-5",
-  CLASSIFICATION_MODEL: "claude-haiku-5-5",
   MODAL_ENVIRONMENT: "main",
   SANDBOX_INACTIVITY_TIMEOUT_MS: "600000",
   SANDBOX_UNATTENDED_INACTIVITY_TIMEOUT_MS: "120000",
@@ -75,15 +74,9 @@ const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?
 const BOT_MODEL = /^(?:[^/\s]+\/[^/\s]+|(?:claude-|gpt-)[^/\s]+)$/;
 const CONNECT_WATCHDOG_MS = 240000;
 const MIN_UNATTENDED_TIMEOUT_MS = 60000;
-
-// Mirrors MODEL_ID_PATTERNS in packages/shared/src/classification.ts, so the
-// deploy rejects the classifier ids the bots reject.
-export const CLASSIFIER_MODEL_PATTERNS = Object.freeze({
-  anthropic: /^(?:anthropic\/(?<model>\s*\S.*)|claude-\s*\S.*)$/,
-  openai: /^(?:openai\/(?<model>\s*\S.*)|gpt-\s*\S.*)$/,
-  bedrock:
-    /^bedrock\/(?<region>[a-z]{2}(?:-[a-z]+)+-[0-9]+)\/(?<model>(?:[a-z]+(?:-[a-z]+)?\.)?anthropic\.claude-[a-z0-9-]+(?::[0-9]+)?)$/,
-});
+// Secrets the Slack and Linear bots held for classification before it moved
+// to the control plane; the deploy deletes them whenever present.
+const RETIRED_CLASSIFIER_SECRETS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BEDROCK_API_KEY"];
 
 // Durable Object migrations, oldest first. Fresh deployments start at v1 and
 // never created SchedulerDO; deployments that did (v2) retire it with v3.
@@ -193,7 +186,8 @@ export function readSettings(env) {
     slackBotToken: str("SLACK_BOT_TOKEN"),
     slackSigningSecret: str("SLACK_SIGNING_SECRET"),
     slackBotDefaultModel: str("SLACK_BOT_DEFAULT_MODEL"),
-    slackClassificationModel: str("SLACK_CLASSIFICATION_MODEL"),
+    slackClassificationModel: trimmed("SLACK_CLASSIFICATION_MODEL"),
+    slackClassificationAnthropicApiKey: trimmed("SLACK_CLASSIFICATION_ANTHROPIC_API_KEY"),
     slackCodeChangePrInstructionEnabled: bool("SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED"),
 
     enableGithubBot: bool("ENABLE_GITHUB_BOT"),
@@ -209,13 +203,6 @@ export function readSettings(env) {
     linearBotDefaultModel: str("LINEAR_BOT_DEFAULT_MODEL"),
 
     enableServiceBindings: bool("ENABLE_SERVICE_BINDINGS"),
-
-    anthropicApiKey: str("ANTHROPIC_API_KEY"),
-    classificationAnthropicApiKey: str("CLASSIFICATION_ANTHROPIC_API_KEY"),
-    classificationOpenaiApiKey: str("CLASSIFICATION_OPENAI_API_KEY"),
-    classificationBedrockApiKey: str("CLASSIFICATION_BEDROCK_API_KEY"),
-    classificationModel: str("CLASSIFICATION_MODEL"),
-    classificationReasoningEffort: str("CLASSIFICATION_REASONING_EFFORT"),
 
     tokenEncryptionKey: required("TOKEN_ENCRYPTION_KEY"),
     repoSecretsEncryptionKey: required("REPO_SECRETS_ENCRYPTION_KEY"),
@@ -289,50 +276,8 @@ function derived(s) {
     githubAdmission,
     admissionAllowlist,
     unsafeAllowAllEffective: s.unsafeAllowAllUsers && !admissionAllowlist,
-    classifierProvider: classifierProvider(s.classificationModel),
     customDomainEnabled: s.webPlatform === "cloudflare" && s.customDomain !== "" && s.zoneId !== "",
   };
-}
-
-export function classifierProvider(model) {
-  const matches = Object.entries(CLASSIFIER_MODEL_PATTERNS).filter(([, pattern]) =>
-    pattern.test(model)
-  );
-  return matches.length === 1 ? matches[0][0] : null;
-}
-
-function slackClassifierSettings(s) {
-  if (s.slackClassificationModel === "") return s;
-  const provider = classifierProvider(s.slackClassificationModel);
-  return {
-    ...s,
-    classificationModel: s.slackClassificationModel,
-    classifierProvider: provider,
-    classificationReasoningEffort: provider === "openai" ? s.classificationReasoningEffort : "",
-  };
-}
-
-function validateClassifier(s, inUse, modelVariable, fail) {
-  const provider = s.classifierProvider;
-  fail(
-    provider !== null,
-    `${modelVariable} must be an Anthropic id ("anthropic/..." or "claude-..."), an OpenAI id ("openai/..." or "gpt-..."), or a Bedrock id ("bedrock/<aws-region>/<inference-profile-id>").`
-  );
-  fail(
-    !inUse ||
-      provider !== "anthropic" ||
-      !blank(s.classificationAnthropicApiKey) ||
-      !blank(s.anthropicApiKey),
-    `CLASSIFICATION_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY must be non-blank when ${modelVariable} is an Anthropic model and a bot uses it.`
-  );
-  fail(
-    !inUse || provider !== "openai" || !blank(s.classificationOpenaiApiKey),
-    `CLASSIFICATION_OPENAI_API_KEY must be non-blank when ${modelVariable} is an OpenAI model and a bot uses it.`
-  );
-  fail(
-    !inUse || provider !== "bedrock" || !blank(s.classificationBedrockApiKey),
-    `CLASSIFICATION_BEDROCK_API_KEY must be non-blank when ${modelVariable} is a Bedrock model and a bot uses it.`
-  );
 }
 
 function validate(s, errors) {
@@ -427,30 +372,6 @@ function validate(s, errors) {
       `${name} must be a canonical "provider/model" id such as "anthropic/claude-haiku-5-5", or a bare "claude-"/"gpt-" id, naming a model with no whitespace on each side of any slash.`
     );
   }
-
-  // Classifier
-  const hasSlackOverride = s.slackClassificationModel !== "";
-  const classifierSettings = { ...s, classifierProvider: d.classifierProvider };
-  const slackClassifier = slackClassifierSettings(classifierSettings);
-  validateClassifier(
-    classifierSettings,
-    s.enableLinearBot || (s.enableSlackBot && !hasSlackOverride),
-    "CLASSIFICATION_MODEL",
-    fail
-  );
-  if (hasSlackOverride) {
-    validateClassifier(slackClassifier, s.enableSlackBot, "SLACK_CLASSIFICATION_MODEL", fail);
-  }
-  fail(
-    s.classificationReasoningEffort === "" ||
-      d.classifierProvider === "openai" ||
-      (s.enableSlackBot && slackClassifier.classifierProvider === "openai"),
-    "CLASSIFICATION_REASONING_EFFORT applies only to an OpenAI CLASSIFICATION_MODEL. Leave it blank for an Anthropic or Bedrock model."
-  );
-  fail(
-    s.classificationReasoningEffort === "" || /^[a-z]+$/.test(s.classificationReasoningEffort),
-    'CLASSIFICATION_REASONING_EFFORT must be blank or a lowercase OpenAI reasoning effort such as "low", with no surrounding whitespace.'
-  );
 
   // Security secrets
   fail(
@@ -672,28 +593,6 @@ function secret(value, kind = "config") {
   return { value: blank(value) ? "" : String(value), kind };
 }
 
-function classifierSecrets(s) {
-  const anthropicKey = blank(s.classificationAnthropicApiKey)
-    ? s.anthropicApiKey
-    : s.classificationAnthropicApiKey;
-  return {
-    ANTHROPIC_API_KEY: secret(s.classifierProvider === "anthropic" ? anthropicKey : ""),
-    OPENAI_API_KEY: secret(s.classifierProvider === "openai" ? s.classificationOpenaiApiKey : ""),
-    BEDROCK_API_KEY: secret(
-      s.classifierProvider === "bedrock" ? s.classificationBedrockApiKey : ""
-    ),
-  };
-}
-
-function classifierVars(s) {
-  return {
-    CLASSIFICATION_MODEL: s.classificationModel,
-    ...(s.classificationReasoningEffort !== ""
-      ? { CLASSIFICATION_REASONING_EFFORT: s.classificationReasoningEffort }
-      : {}),
-  };
-}
-
 function controlPlaneVars(s, artifact) {
   const u = urls(s);
   const hasDaytonaKey = !blank(s.daytonaApiKey);
@@ -780,6 +679,11 @@ function controlPlaneVars(s, artifact) {
 
 function controlPlaneSecrets(s) {
   return {
+    SLACK_CLASSIFICATION_ANTHROPIC_API_KEY: secret(
+      s.enableSlackBot && s.slackClassificationModel !== ""
+        ? s.slackClassificationAnthropicApiKey
+        : ""
+    ),
     // The existing operator-managed auth secret signs Better Auth state and
     // cookies in the control plane; the input keeps its legacy name.
     BROWSER_AUTH_SECRET: secret(s.browserAuthSecret),
@@ -898,13 +802,17 @@ export function planWorkers(s, resources) {
       durable_objects: { bindings: [{ name: "SESSION", class_name: "SessionDO" }] },
       migrations: controlPlaneMigrations(resources.controlPlaneMigrationTag),
       triggers: { crons: [...CONTROL_PLANE_CRONS] },
-      vars: controlPlaneVars(s, artifact),
+      vars: {
+        ...controlPlaneVars(s, artifact),
+        ...(s.enableSlackBot && s.slackClassificationModel !== ""
+          ? { SLACK_CLASSIFICATION_MODEL: s.slackClassificationModel }
+          : {}),
+      },
     },
     secrets: controlPlaneSecrets(s),
   });
 
   if (s.enableSlackBot) {
-    const classifier = slackClassifierSettings(s);
     workers.push({
       key: "slack-bot",
       packageDir: "packages/slack-bot",
@@ -934,15 +842,14 @@ export function planWorkers(s, resources) {
           APP_NAME: s.appName,
           DEFAULT_MODEL: s.slackBotDefaultModel,
           SLACK_CODE_CHANGE_PR_INSTRUCTION_ENABLED: String(s.slackCodeChangePrInstructionEnabled),
-          ...classifierVars(classifier),
         },
       },
       secrets: {
         SLACK_BOT_TOKEN: secret(s.slackBotToken),
         SLACK_SIGNING_SECRET: secret(s.slackSigningSecret),
         SERVICE_AUTH_SECRET: secret(s.serviceAuthSecretSlackBot, "preserve"),
-        ...classifierSecrets(classifier),
       },
+      retiredSecrets: RETIRED_CLASSIFIER_SECRETS,
     });
   }
 
@@ -992,7 +899,6 @@ export function planWorkers(s, resources) {
           DEFAULT_MODEL: s.linearBotDefaultModel,
           LINEAR_CLIENT_ID: s.linearClientId,
           WORKER_URL: u.linearBotUrl,
-          ...classifierVars(s),
         },
       },
       secrets: {
@@ -1000,8 +906,8 @@ export function planWorkers(s, resources) {
         LINEAR_CLIENT_SECRET: secret(s.linearClientSecret),
         SERVICE_AUTH_SECRET: secret(s.serviceAuthSecretLinearBot, "preserve"),
         LINEAR_API_KEY: secret(s.linearApiKey),
-        ...classifierSecrets(s),
       },
+      retiredSecrets: RETIRED_CLASSIFIER_SECRETS,
     });
   }
 

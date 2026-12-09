@@ -14,144 +14,12 @@ import { buildClassificationPrompt } from "./prompt";
 import { escapeMrkdwnText } from "@open-inspect/shared/slack";
 import { targetId, targetLabel, targetValue, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
-import { PRIMO_CLASSIFIER_INSTRUCTIONS } from "./primo-classifier-instructions";
 import { withPrimoDefaultTarget } from "./primo-default-target";
 
 const log = createLogger("classifier");
 
-<<<<<<< HEAD
-const CLASSIFY_TARGET_TOOL: Anthropic.Messages.Tool = {
-  name: CLASSIFY_TARGET_TOOL_NAME,
-  description:
-    "Classify which repository, environment, or repository-less sandbox a Slack message needs. " +
-    "Use targetId as null when uncertain.",
-  input_schema: {
-    type: "object",
-    properties: {
-      targetId: {
-        type: ["string", "null"],
-        description: `A repository "owner/name", an environment id ("env_…"), or "${NO_REPOSITORY_TARGET_VALUE}". Use null when unclear.`,
-      },
-      confidence: {
-        type: "string",
-        enum: CONFIDENCE_LEVELS,
-      },
-      reasoning: {
-        type: "string",
-        description: "Brief explanation of classification decision.",
-      },
-      alternatives: {
-        type: "array",
-        items: { type: "string" },
-        description: `Other reasonable repository fullNames, environment ids, or "${NO_REPOSITORY_TARGET_VALUE}", especially whenever clarification may be required.`,
-      },
-    },
-    required: ["targetId", "confidence", "reasoning", "alternatives"],
-    additionalProperties: false,
-  },
-};
-
-/**
- * Build the classification prompt for the LLM over the target catalog.
- */
-function buildClassificationPrompt(
-  message: string,
-  catalog: TargetCatalog,
-  context?: ThreadContext
-): string {
-  const repoDescriptions = buildRepoDescriptions(catalog.repos);
-
-  const environmentSection =
-    catalog.environments.length > 0
-      ? `
-## Available Environments
-
-Environments are saved multi-repository workspaces. Prefer an environment over a
-single repository when the message names it, or when the work spans several of
-its repositories.
-${buildEnvironmentDescriptions(catalog.environments)}
-`
-      : "";
-
-  let contextSection = "";
-
-  if (context) {
-    contextSection = `
-## Context
-
-**Channel**: ${context.channelName ? `#${context.channelName}` : context.channelId}
-${context.channelDescription ? `**Channel Description**: ${context.channelDescription}` : ""}
-${context.threadTs ? `**In Thread**: Yes` : "**In Thread**: No"}
-${
-  context.previousMessages?.length
-    ? `**Previous Messages in Thread**:
-${context.previousMessages.map((m) => `- ${m}`).join("\n")}`
-    : ""
-}`;
-  }
-
-  return `You are a target classifier for a coding agent. Your job is to determine which repository, environment, or repository-less sandbox a Slack message needs.
-
-## Available Repositories
-${repoDescriptions}
-${environmentSection}
-
-## No Repository Target
-
-Use targetId "${NO_REPOSITORY_TARGET_VALUE}" when the task should run in an empty sandbox without cloning a repository.
-Choose this target when the task does not require any available repository or environment. Include likely repository targets as alternatives when applicable.
-${contextSection}
-
-## User's Message
-${message}
-
-## Your Task
-
-Analyze the message and context to determine which target the user needs.
-
-Consider:
-1. Explicit mentions of repository or environment names or aliases
-2. Technical keywords that match repository technologies
-3. File paths or code patterns mentioned
-4. Channel associations (some channels are associated with specific repos)
-5. Context from previous messages in the thread
-6. Whether the task requires any repository at all
-${PRIMO_CLASSIFIER_INSTRUCTIONS}
-
-## Response Format
-
-Respond with a JSON object with these fields:
-- targetId: a repository "owner/name", an environment id ("env_…"), "${NO_REPOSITORY_TARGET_VALUE}", or null if unclear
-- confidence: "high" | "medium" | "low"
-- reasoning: brief explanation
-- alternatives: other reasonable targets, especially whenever clarification may be required`;
-}
-
-const llmResponseSchema = z.object({
-  targetId: z
-    .union([z.string(), z.null()])
-    .transform((value) => (typeof value === "string" && value.trim() ? value.trim() : null)),
-  confidence: z
-    .string()
-    .transform((value) => value.trim().toLowerCase())
-    .pipe(z.enum(CONFIDENCE_LEVELS)),
-  reasoning: z
-    .string()
-    .transform((value) => value.trim())
-    .pipe(z.string().min(1)),
-  alternatives: z
-    .array(
-      z
-        .string()
-        .transform((value) => value.trim())
-        .pipe(z.string().min(1))
-    )
-    .transform((values) => [...new Set(values)]),
-});
-=======
 /** Sends a prompt to the classification model; the control plane in production. */
 export type ClassifyPrompt = (prompt: string, traceId?: string) => Promise<ClassifyRouteOutcome>;
->>>>>>> upstream/main
 
 /**
  * Routes over one target catalog, then validates and resolves model output.
@@ -373,35 +241,8 @@ export class RepoClassifier {
  * Create a new classifier instance.
  */
 export function createClassifier(env: Env): RepoClassifier {
-<<<<<<< HEAD
-  // One lazy client per classifier's fixed environment. Deterministic routes
-  // and OpenAI deployments never construct the SDK client.
-  let client: Anthropic | undefined;
-  const classifier = new RepoClassifier(env, async (target, prompt) => {
-    if (target.protocol === "openai-chat") {
-      return callOpenAIStructured(
-        target,
-        prompt,
-        { name: CLASSIFY_TARGET_TOOL_NAME, schema: CLASSIFY_TARGET_TOOL.input_schema },
-        env.CLASSIFICATION_REASONING_EFFORT
-      );
-    }
-
-    // Bedrock also uses x-api-key, not the SDK's authToken option.
-    client ??= new Anthropic({ apiKey: target.apiKey, baseURL: target.baseUrl });
-    const response = await client.messages.create(
-      {
-        ...buildClassificationMessagesRequest(target.model, prompt, CLASSIFY_TARGET_TOOL),
-        tool_choice: { type: "auto", disable_parallel_tool_use: true },
-      },
-      { signal: AbortSignal.timeout(CLASSIFICATION_REQUEST_TIMEOUT_MS) }
-    );
-    return extractClassificationToolInput(response, CLASSIFY_TARGET_TOOL_NAME);
-  });
-  return withPrimoDefaultTarget(classifier, env);
-=======
-  return new RepoClassifier(env, (prompt, traceId) =>
+  const classifier = new RepoClassifier(env, (prompt, traceId) =>
     requestSlackClassification(env, prompt, traceId)
   );
->>>>>>> upstream/main
+  return withPrimoDefaultTarget(classifier, env);
 }

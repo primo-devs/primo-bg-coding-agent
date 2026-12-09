@@ -58,7 +58,13 @@ export type ClassifyResult =
 
 export interface ClassifyDeps {
   db: SqlDatabase;
-  env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">;
+  env: Pick<
+    Env,
+    | "PROVIDER_ACCOUNTS_ENCRYPTION_KEY"
+    | "ENABLE_NOOP_PROVIDER"
+    | "SLACK_CLASSIFICATION_MODEL"
+    | "SLACK_CLASSIFICATION_ANTHROPIC_API_KEY"
+  >;
   clients?: Record<ClassificationProviderId, ClassifierClient>;
   traceId?: string;
 }
@@ -140,12 +146,24 @@ async function classifyUnlogged(
     log.error = e instanceof Error ? e.message : String(e);
     return failure("classification_unavailable", "Classification settings are unavailable.");
   }
-  const defaults = settings?.defaults;
+  const savedDefaults = settings?.defaults;
+  // Preserve the deployed Slack default while operators move to the provider store.
+  const slackDefault =
+    integration === "slack" && !savedDefaults?.classificationModel
+      ? deps.env.SLACK_CLASSIFICATION_MODEL
+      : undefined;
+  const defaults = slackDefault
+    ? { ...savedDefaults, classificationModel: slackDefault }
+    : savedDefaults;
   // A pin whose provider has no key left reports the pin, not the missing key.
   const issue = checkClassificationSettings(defaults, connections, {
     noopEnabled: isNoopProviderEnabled(deps.env),
   });
-  if (issue) return failure(issue.code, issue.message, issue.provider);
+  const legacyAnthropicKey =
+    slackDefault && issue?.code === "provider_not_connected" && issue.provider === "anthropic"
+      ? deps.env.SLACK_CLASSIFICATION_ANTHROPIC_API_KEY?.trim()
+      : undefined;
+  if (issue && !legacyAnthropicKey) return failure(issue.code, issue.message, issue.provider);
 
   // The rule passed, so the model resolves to a catalog model of a classification provider.
   const model = getValidModelOrReplacement(defaults!.classificationModel)!;
@@ -155,7 +173,9 @@ async function classifyUnlogged(
 
   let key;
   try {
-    key = await resolveCredential(deps, provider, defaults?.providerSelections);
+    key = legacyAnthropicKey
+      ? { fields: { ANTHROPIC_API_KEY: legacyAnthropicKey } }
+      : await resolveCredential(deps, provider, defaults?.providerSelections);
   } catch (e) {
     // Only the error type: credential errors must not echo anything about the key.
     log.error_type = e instanceof Error ? e.name : typeof e;

@@ -18,6 +18,7 @@ import type { TargetCatalog } from "./catalog";
 import { buildRepoDescriptions } from "./repos";
 import { buildEnvironmentDescriptions } from "./environments";
 import { createLogger } from "../logger";
+import { PRIMO_CLASSIFIER_INSTRUCTIONS } from "./primo-classifier-instructions";
 
 const log = createLogger("classifier-prompt");
 
@@ -170,6 +171,7 @@ Consider:
 4. Channel associations (some channels are associated with specific repos)
 5. Context from previous messages in the thread
 6. Whether the task requires any repository at all
+${PRIMO_CLASSIFIER_INSTRUCTIONS}
 
 ## Response Format
 

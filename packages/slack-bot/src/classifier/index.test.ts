@@ -187,124 +187,6 @@ describe("RepoClassifier", () => {
     expect(classifiedRepoFullName(result)).toBe("acme/prod");
     expect(result.confidence).toBe("high");
     expect(result.needsClarification).toBe(false);
-<<<<<<< HEAD
-    expect(mockMessagesCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tools: [expect.objectContaining({ name: "classify_target" })],
-      }),
-      expect.objectContaining({ signal: expect.any(AbortSignal) })
-    );
-    const prompt = mockMessagesCreate.mock.calls[0][0].messages[0].content as string;
-    expect(prompt).toContain("## Available Repositories\n- acme/prod\n- acme/web");
-  });
-
-  it("adds Primo default repository instructions to the LLM prompt", async () => {
-    mockMessagesCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          id: "toolu_primo",
-          name: "classify_target",
-          input: {
-            targetId: "acme/prod",
-            confidence: "high",
-            reasoning: "Defaulted to core-equivalent repo.",
-            alternatives: [],
-          },
-        },
-      ],
-    });
-
-    const classifier = createClassifier(TEST_ENV);
-    await classifier.classify("estas vivo infeliz?", undefined, "trace-primo");
-
-    expect(mockMessagesCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        messages: [
-          expect.objectContaining({
-            content: expect.stringContaining('repository named "core"'),
-          }),
-        ],
-      }),
-      expect.objectContaining({ signal: expect.any(AbortSignal) })
-    );
-  });
-
-  it("sends a request that Claude Opus 4.7 and later accept", async () => {
-    mockMessagesCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          id: "toolu_1",
-          name: "classify_target",
-          input: {
-            targetId: "acme/prod",
-            confidence: "high",
-            reasoning: "The message explicitly mentions prod.",
-            alternatives: [],
-          },
-        },
-      ],
-    });
-
-    const classifier = createClassifier(TEST_ENV);
-    await classifier.classify("please fix prod slack alerts");
-
-    const request = mockMessagesCreate.mock.calls[0][0];
-    // Opus 4.7 and later reject a non-default temperature, and Opus 5.5 rejects
-    // a forced tool call, each with HTTP 400.
-    expect(request).not.toHaveProperty("temperature");
-    expect(request.tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
-    // Under tool_choice auto the system prompt is what makes the model call the tool.
-    expect(request.system).toEqual(expect.stringContaining("classify_target"));
-  });
-
-  it("asks for clarification when tool payload is invalid", async () => {
-    mockMessagesCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          id: "toolu_2",
-          name: "classify_target",
-          input: {
-            targetId: "acme/prod",
-            confidence: "certain",
-            reasoning: "Totally sure",
-            alternatives: [],
-          },
-        },
-      ],
-    });
-
-    const classifier = createClassifier(TEST_ENV);
-    const result = await classifier.classify("please update prod deployment config");
-
-    expect(result.target).toBeNull();
-    expect(result.confidence).toBe("low");
-    expect(result.needsClarification).toBe(true);
-    expect(result.reasoning).toContain("structured model output");
-    expect(result.alternatives).toBeUndefined();
-  });
-
-  it("asks for clarification when tool output is missing", async () => {
-    mockMessagesCreate.mockResolvedValue({
-      content: [
-        {
-          type: "text",
-          text: '{"targetId":"acme/web","confidence":"high","reasoning":"Mentions frontend and UI.","alternatives":[]}',
-        },
-      ],
-    });
-
-    const classifier = createClassifier(TEST_ENV);
-    const result = await classifier.classify("frontend UI issue in web app");
-
-    expect(result.target).toBeNull();
-    expect(result.confidence).toBe("low");
-    expect(result.needsClarification).toBe(true);
-    expect(result.reasoning).toContain("structured model output");
-    expect(result.alternatives).toBeUndefined();
-=======
     expect(mockControlPlaneFetch).toHaveBeenCalledOnce();
     const [url, init] = mockControlPlaneFetch.mock.calls[0];
     expect(url).toBe("https://internal/integrations/slack/classify");
@@ -317,11 +199,11 @@ describe("RepoClassifier", () => {
     expect(Object.keys(JSON.parse(String(init?.body)))).toEqual(["prompt"]);
     expect(sentPrompt()).toContain("## Available Repositories\n- acme/prod\n- acme/web");
     expect(sentPrompt()).toContain("please fix prod slack alerts");
+    expect(sentPrompt()).toContain('repository named "core"');
     expect(timeoutSpy).toHaveBeenCalledWith(CLASSIFICATION_ROUTE_TIMEOUT_MS);
     // Identity, not just shape: attaching some other signal would pass an
     // instanceof check while leaving the request effectively unbounded.
     expect(init?.signal).toBe(timeoutSpy.mock.results[0]?.value);
->>>>>>> upstream/main
   });
 
   it("parses null targetId from structured model output", async () => {

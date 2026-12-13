@@ -2,6 +2,22 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 11, 2026
+
+**GPT-6.3 Astra and model catalog sync.** Adds `openai/gpt-6.3-astra`, `opencode/amazon-ergo-1.0`,
+and `opencode/qwen3.8-omni-flash` to the model catalog, and removes deprecated models:
+`kimi-code-plan-global/k3` and `kimi-code-plan-global/k3-256k` (mapped to
+`kimi-code-plan-global/kimi-for-coding`), `opencode/minimax-m2.5` (mapped to `opencode/minimax-m3`),
+`opencode/gemini-4-argon` (mapped to `opencode/gemini-4-carbon`), and `opencode-go/gemini-4-argon`
+(falls back to the deployment default, as no other Gemini model is available on OpenCode Go).
+
+## December 9, 2026
+
+**GitHub mentions on PRs from workspace-owned sessions.** When the workspace requires a team for new
+sessions, mentions on a PR opened by a workspace-owned session (such as a workspace automation) now
+route to the sender's team instead of failing. If no team can be chosen, the bot replies on the PR
+instead of reacting with no session.
+
 ## December 7, 2026
 
 **Clearer provider connections.** Connections show which account they are and who connected them,

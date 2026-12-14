@@ -2,6 +2,36 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 13, 2026
+
+**The local MCP server is removed.** `packages/mcp-server`, deprecated since your OpenInspect web
+app began serving the same tools at `/mcp`, is gone. If you registered it with
+`OPEN_INSPECT_CONTROL_PLANE_URL` and `OPEN_INSPECT_TOKEN`, run `claude mcp remove open-inspect`
+(with the `-s` scope you added it in), then
+`claude mcp add --transport http open-inspect https://<your-open-inspect-web-app>/mcp`, and sign in
+with OAuth or add `--header "Authorization: Bearer oi_pat_..."` to keep using your token. Use the
+web app's URL, not the control plane URL you set before: the control plane does not answer `/mcp`
+itself, and **Settings › Access tokens** shows the exact URL. One behaviour differs: on the hosted
+server, cancelling a tool call that writes in several steps, such as `create_session` or a skill
+import, does not stop its later steps. See
+[MCP server](packages/docs/content/docs/integrations/mcp-server.mdx).
+
+## December 11, 2026
+
+**GPT-6.3 Astra and model catalog sync.** Adds `openai/gpt-6.3-astra`, `opencode/amazon-ergo-1.0`,
+and `opencode/qwen3.8-omni-flash` to the model catalog, and removes deprecated models:
+`kimi-code-plan-global/k3` and `kimi-code-plan-global/k3-256k` (mapped to
+`kimi-code-plan-global/kimi-for-coding`), `opencode/minimax-m2.5` (mapped to `opencode/minimax-m3`),
+`opencode/gemini-4-argon` (mapped to `opencode/gemini-4-carbon`), and `opencode-go/gemini-4-argon`
+(falls back to the deployment default, as no other Gemini model is available on OpenCode Go).
+
+## December 9, 2026
+
+**GitHub mentions on PRs from workspace-owned sessions.** When the workspace requires a team for new
+sessions, mentions on a PR opened by a workspace-owned session (such as a workspace automation) now
+route to the sender's team instead of failing. If no team can be chosen, the bot replies on the PR
+instead of reacting with no session.
+
 ## December 7, 2026
 
 **Clearer provider connections.** Connections show which account they are and who connected them,
@@ -202,7 +232,8 @@ and [Getting Started](docs/GETTING_STARTED.md).
 **Read sessions**. A session snapshot read with a token omits sandbox editor, terminal, and tunnel
 URLs, and stopping, archiving, and pull request creation still refuse tokens. A session started or
 prompted this way runs in a sandbox as you, so treat transcripts as untrusted. See the
-[MCP server README](packages/mcp-server/README.md) and [Access tokens](docs/AUTH.md).
+[MCP server](packages/docs/content/docs/integrations/mcp-server.mdx) and
+[Access tokens](docs/AUTH.md).
 
 **MCP server secrets stay off the Claude command line.** Claude Agent sessions used to pass each MCP
 server's headers and environment, including bearer tokens, inline on the Claude CLI command, where
@@ -277,7 +308,7 @@ the model as not found.
 local tools can call Open-Inspect as you. Each token expires, holds only the permissions you grant,
 and never exceeds your current role. The new `packages/mcp-server` uses a token to let Claude Code
 and other MCP clients work with sessions, automations, and skills. Requires D1 migration 0096. See
-the [MCP server README](packages/mcp-server/README.md).
+the [MCP server](packages/docs/content/docs/integrations/mcp-server.mdx).
 
 **Access token policy.** Administrators can turn all tokens off, cap their lifetime, limit the
 permissions they may hold, and revoke any member's tokens under **Settings › Access token policy**.

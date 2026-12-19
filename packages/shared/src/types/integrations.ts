@@ -64,6 +64,16 @@ export const GITHUB_AUTOFIX_DEFAULTS: ResolvedGitHubAutofixSettings = {
   maxAttemptsPerPrPer24Hours: GITHUB_AUTOFIX_DEFAULT_ATTEMPT_LIMIT,
 };
 
+/**
+ * Well-known third-party review bots and the exact login the GitHub REST API returns as
+ * `review.user.login`. Autofix compares that login case-insensitively against `allowedReviewBots`;
+ * a webhook payload may display a different value (for example `Copilot`).
+ */
+export const GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS = [
+  { name: "GitHub Copilot code review", login: "copilot-pull-request-reviewer[bot]" },
+  { name: "CodeRabbit", login: "coderabbitai[bot]" },
+] as const;
+
 /** Overridable behavior settings for the GitHub bot. Used at both global and repo levels. */
 export const githubBotSettingsSchema = z.strictObject({
   autoReviewOnOpen: z.boolean().optional(),
@@ -567,6 +577,8 @@ export const slackGlobalSettingsSchema = slackRepoSettingsSchema.extend({
   mentionsPolicy: z.enum(["allow", "escape", "strip"]).optional(),
   /** Ownership policy for Slack channels without a Team binding (global-only). */
   unboundChannels: slackUnboundChannelsSchema.optional(),
+  /** Require Slack users to have a linked GitHub identity before creating a session (global-only). */
+  requireLinkedGitHub: z.boolean().optional(),
   /** Workspace-wide keyword-to-target routing rules (global-only, like mentionsPolicy). */
   routingRules: z.array(slackRoutingRuleSchema.strict()).optional(),
   /** Custom instructions appended to the first prompt of every Slack-initiated session. */

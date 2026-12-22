@@ -281,6 +281,16 @@ export const MODEL_CATALOG = [
         },
       },
       {
+        id: "openai/gpt-6.3-astra",
+        codex: { default: "low" },
+        name: "GPT-6.3 Astra",
+        description: "Flagship reasoning model for complex coding, design, and research",
+        reasoning: {
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          default: "medium",
+        },
+      },
+      {
         id: "openai/gpt-6-luna",
         codex: {},
         name: "GPT-6 Luna",
@@ -308,8 +318,22 @@ export const MODEL_CATALOG = [
         description: "Moonshot AI",
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
-      { id: "opencode/minimax-m2.5", name: "MiniMax M2.5", description: "MiniMax" },
+      {
+        id: "opencode/kimi-k3.1-pro-fast",
+        name: "Kimi K3.1 Pro Fast",
+        description: "Moonshot AI",
+        reasoning: { efforts: ["low", "high", "max"], default: undefined },
+      },
       { id: "opencode/minimax-m3", name: "MiniMax M3", description: "MiniMax" },
+      {
+        id: "opencode/minimax-m3.1-flash",
+        name: "MiniMax M3.1 Flash",
+        description: "MiniMax",
+        reasoning: {
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          default: undefined,
+        },
+      },
       {
         id: "opencode/qwen3.8-max",
         name: "Qwen3.8 Max",
@@ -323,8 +347,20 @@ export const MODEL_CATALOG = [
         reasoning: { efforts: ["low", "medium", "xhigh"], default: undefined },
       },
       {
+        id: "opencode/qwen3.8-omni-flash",
+        name: "Qwen3.8 Omni Flash",
+        description: "Alibaba Cloud",
+        reasoning: { efforts: ["none", "low", "medium", "xhigh"], default: undefined },
+      },
+      {
         id: "opencode/glm-5.3",
         name: "GLM 5.3",
+        description: "Z.ai",
+        reasoning: { efforts: ["low", "high", "max"], default: undefined },
+      },
+      {
+        id: "opencode/glm-5.3-fast",
+        name: "GLM 5.3 Fast",
         description: "Z.ai",
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
@@ -337,6 +373,12 @@ export const MODEL_CATALOG = [
       {
         id: "opencode/deepseek-v4.1-flash",
         name: "DeepSeek V4.1 Flash",
+        description: "DeepSeek",
+        reasoning: { efforts: ["low", "high", "max"], default: undefined },
+      },
+      {
+        id: "opencode/deepseek-v4.1-flash-fast",
+        name: "DeepSeek V4.1 Flash Fast",
         description: "DeepSeek",
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
@@ -389,16 +431,27 @@ export const MODEL_CATALOG = [
         reasoning: { efforts: ["low", "medium", "high"], default: "high" },
       },
       {
-        id: "opencode/gemini-4-argon",
-        name: "Gemini 4 Argon",
-        description: "Google",
-        reasoning: { efforts: ["low", "medium", "high"], default: "high" },
-      },
-      {
         id: "opencode/gemini-3.8-flash",
         name: "Gemini 3.8 Flash",
         description: "Google",
         reasoning: { efforts: ["low", "medium", "high"], default: "high" },
+      },
+      {
+        id: "opencode/amazon-ergo-1.0",
+        name: "Amazon Ergo 1.0",
+        description: "Amazon",
+        reasoning: { efforts: ["low", "medium", "high", "xhigh", "max"], default: undefined },
+      },
+      {
+        id: "opencode/hy4",
+        name: "Hy4",
+        description: "Tencent Hunyuan",
+        reasoning: { efforts: ["none", "high"], default: undefined },
+      },
+      {
+        id: "opencode/nemotron-3.5-super-vl",
+        name: "Nemotron 3.5 Super VL",
+        description: "NVIDIA",
       },
     ],
   },
@@ -443,14 +496,14 @@ export const MODEL_CATALOG = [
         },
       },
       {
-        id: "opencode-go/gemini-4-argon",
-        name: "Gemini 4 Argon",
-        description: "Google",
-        reasoning: { efforts: ["low", "medium", "high"], default: "high" },
-      },
-      {
         id: "opencode-go/glm-5.4",
         name: "GLM 5.4",
+        description: "Z.ai",
+        reasoning: { efforts: ["low", "high", "max"], default: undefined },
+      },
+      {
+        id: "opencode-go/glm-5.3-fast",
+        name: "GLM 5.3 Fast",
         description: "Z.ai",
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
@@ -473,6 +526,12 @@ export const MODEL_CATALOG = [
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
       {
+        id: "opencode-go/kimi-k3.1-pro-fast",
+        name: "Kimi K3.1 Pro Fast",
+        description: "Moonshot AI",
+        reasoning: { efforts: ["low", "high", "max"], default: undefined },
+      },
+      {
         id: "opencode-go/kimi-k3",
         name: "Kimi K3",
         description: "Moonshot AI",
@@ -482,6 +541,12 @@ export const MODEL_CATALOG = [
       {
         id: "opencode-go/deepseek-v4.1-flash",
         name: "DeepSeek V4.1 Flash",
+        description: "DeepSeek",
+        reasoning: { efforts: ["low", "high", "max"], default: undefined },
+      },
+      {
+        id: "opencode-go/deepseek-v4.1-flash-fast",
+        name: "DeepSeek V4.1 Flash Fast",
         description: "DeepSeek",
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
@@ -512,21 +577,6 @@ export const MODEL_CATALOG = [
         },
       },
       { id: "opencode-go/minimax-m3", name: "MiniMax M3", description: "MiniMax" },
-      // Go's docs list minimax-m2.5 too, but opencode does not resolve
-      // opencode-go/minimax-m2.5 at the pinned version — it is reachable as
-      // opencode/minimax-m2.5 on Zen. Re-add when the harness exposes it.
-      {
-        id: "opencode-go/muse-spark-1.3-contributor",
-        name: "Muse Spark 1.3 Contributor",
-        description: "Multimodal contributor tier",
-        reasoning: { efforts: ["low", "medium", "high", "xhigh"], default: undefined },
-      },
-      {
-        id: "opencode-go/muse-spark-1.2-contributor",
-        name: "Muse Spark 1.2 Contributor",
-        description: "Multimodal contributor tier",
-        reasoning: { efforts: ["low", "medium", "high", "xhigh"], default: undefined },
-      },
       {
         id: "opencode-go/qwen4-max",
         name: "Qwen4 Max",
@@ -607,12 +657,6 @@ export const MODEL_CATALOG = [
       {
         id: "kimi-code-plan-global/k3.1-pro-highspeed",
         name: "Kimi K3.1 Pro Highspeed",
-        description: "Kimi Coding Plan",
-      },
-      { id: "kimi-code-plan-global/k3", name: "Kimi K3", description: "Kimi Coding Plan" },
-      {
-        id: "kimi-code-plan-global/k3-256k",
-        name: "Kimi K3 256K",
         description: "Kimi Coding Plan",
       },
       {
@@ -939,6 +983,8 @@ const RETIRED_MODEL_REPLACEMENTS: Readonly<Record<string, ValidModel>> = {
   "opencode/glm-5.1": "opencode/glm-5.3",
   "opencode/glm-5.2": "opencode/glm-5.3",
   "opencode/qwen3.7-max": "opencode/qwen3.8-max",
+  "opencode/minimax-m2.5": "opencode/minimax-m3",
+  "opencode/gemini-4-argon": "opencode/gemini-4-carbon",
   "opencode-go/glm-5.1": "opencode-go/glm-5.3",
   "opencode-go/glm-5.2": "opencode-go/glm-5.3",
   "opencode-go/grok-4.6": "opencode-go/grok-4.7",
@@ -955,6 +1001,8 @@ const RETIRED_MODEL_REPLACEMENTS: Readonly<Record<string, ValidModel>> = {
   "opencode-go/hy3": "opencode-go/hy4",
   // Kept for forks that already list this id: Vertex never shipped it here, but OpenCode did.
   "google-vertex/gemini-4-argon": "google-vertex/gemini-4-carbon",
+  "kimi-code-plan-global/k3": "kimi-code-plan-global/kimi-for-coding",
+  "kimi-code-plan-global/k3-256k": "kimi-code-plan-global/kimi-for-coding",
   "zai-coding-plan/glm-5.2": "zai-coding-plan/glm-5.4",
   "deepseek/deepseek-v4-flash": "deepseek/deepseek-flash",
 };

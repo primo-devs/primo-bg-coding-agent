@@ -63,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(279);
+    expect(routes).toHaveLength(280);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(215);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(279);
+    expect(new Set(paths).size).toBe(216);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(280);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -79,30 +79,50 @@ describe("route policy table", () => {
     });
   });
 
-  it("serves the hosted MCP server as a route that grants nothing itself", () => {
-    // Each tool call is admitted by the route it reaches; /mcp authenticates in its handler only
-    // to refuse a dead token early, and must never accept a principal for a route of its own.
+  it("limits the GitHub App configuration check to integration managers, with no token access", () => {
+    const route = routeFor("POST", "/integration-settings/github/app-configuration/check");
+
+    expect(route).toMatchObject({
+      authentication: { kind: "user-or-service" },
+      authorization: {
+        kind: "active-user",
+        allOf: [{ kind: "permission", permission: "integrations.manage" }],
+        service: { kind: "actor" },
+        auditAllowed: true,
+      },
+      supportedScmProviders: ["github"],
+      cacheControl: "private, no-store",
+    });
+    expect(route).not.toHaveProperty("personalAccessTokens");
+    // No bot may call it without a user to act for.
+    expect(
+      route?.authorization.kind === "active-user" && route.authorization.service.kind === "actor"
+        ? route.authorization.service.actorlessGrants
+        : "not an actor policy"
+    ).toBeUndefined();
+    expect(routeFor("GET", "/integration-settings/github/app-configuration/check")).toBeUndefined();
+  });
+
+  it("serves the hosted MCP server only to the web app, granting nothing itself", () => {
+    // Each tool call is admitted by the route it reaches using the forwarded PAT; /internal/mcp
+    // authenticates the web-service boundary at admission and must never accept a PAT for a route
+    // of its own.
     for (const method of ["POST", "GET", "DELETE"] as const) {
-      expect(routeFor(method, "/mcp")).toMatchObject({
-        authentication: { kind: "handler-authenticated" },
+      expect(routeFor(method, "/internal/mcp")).toMatchObject({
+        authentication: { kind: "web-service" },
         authorization: { kind: "none" },
         supportedScmProviders: "all",
         cacheControl: "no-store",
       });
-      expect(routeFor(method, "/mcp")).not.toHaveProperty("personalAccessTokens");
+      expect(routeFor(method, "/internal/mcp")).not.toHaveProperty("personalAccessTokens");
     }
   });
 
   it("serves OAuth sign-in for MCP clients without accepting a token anywhere in it", () => {
-    // The resource metadata is public: clients read it before they hold any credential.
-    expect(routeFor("GET", "/.well-known/oauth-protected-resource/mcp")).toMatchObject({
-      authentication: { kind: "public" },
-      authorization: { kind: "none" },
-      supportedScmProviders: "all",
-    });
-    // The web app publishes the issuer metadata and forwards the token endpoint; nothing else
-    // may call them.
+    // The web app publishes the resource metadata, issuer metadata, and forwards the token
+    // endpoint; nothing else may call them.
     for (const [method, path] of [
+      ["GET", "/internal/oauth/protected-resource-metadata"],
       ["GET", "/internal/oauth/authorization-server-metadata"],
       ["POST", "/internal/oauth/token"],
     ] as const) {
@@ -122,7 +142,7 @@ describe("route policy table", () => {
     }
     // No token takes part in issuing another.
     for (const [method, path] of [
-      ["GET", "/.well-known/oauth-protected-resource/mcp"],
+      ["GET", "/internal/oauth/protected-resource-metadata"],
       ["GET", "/internal/oauth/authorization-server-metadata"],
       ["POST", "/internal/oauth/token"],
       ["POST", "/oauth/authorize/check"],
@@ -268,17 +288,10 @@ describe("route policy table", () => {
   it("declares every path in the literal-or-parameter grammar", () => {
     // Hono gives `*`, `?`, `{...}` and `.` routing meaning, and raw parameters
     // are read back from the pathname by position, so a path outside this
-    // grammar could be selected by Hono and yield the wrong parameters. A
-    // leading literal `.well-known` is the one exception, and only the hosted
-    // MCP server's resource metadata uses it.
+    // grammar could be selected by Hono and yield the wrong parameters.
     for (const route of routes) {
-      expect(route.path, `${route.method} ${route.path}`).toMatch(
-        /^(\/\.well-known)?(\/([A-Za-z0-9_-]+|:\w+))+$/
-      );
+      expect(route.path, `${route.method} ${route.path}`).toMatch(/^(\/([A-Za-z0-9_-]+|:\w+))+$/);
     }
-    expect(
-      routes.filter((route) => route.path.startsWith("/.well-known/")).map((route) => route.path)
-    ).toEqual(["/.well-known/oauth-protected-resource/mcp"]);
   });
 
   it.each([
@@ -425,6 +438,7 @@ describe("route policy table", () => {
     ["GET", "/integration-settings/slack/channels", [{ service: "slack-bot" }]],
     ["GET", "/sessions/session-1/events", [{ service: "slack-bot" }, { service: "linear-bot" }]],
     ["GET", "/sessions/session-1/artifacts", [{ service: "slack-bot" }, { service: "linear-bot" }]],
+    ["GET", "/sessions/session-1/messages", [{ service: "slack-bot", slackPostOnly: true }]],
   ])("declares the exact actorless grants for %s %s", (method, path, expected) => {
     const authorization = routeFor(method, path)?.authorization;
     expect(["active-user", "active-global"]).toContain(authorization?.kind);
@@ -467,6 +481,7 @@ describe("route policy table", () => {
       routeFor("GET", "/integration-settings/slack/channels"),
       routeFor("GET", "/sessions/session-1/events"),
       routeFor("GET", "/sessions/session-1/artifacts"),
+      routeFor("GET", "/sessions/session-1/messages"),
       routeFor("POST", "/sessions/session-1/stop"),
       routeFor("GET", "/sessions/session-1/media/artifact-1"),
     ]);
@@ -1087,6 +1102,7 @@ describe("personal access token reach", () => {
       ["GET", "/sessions/session-1/tunnel-urls"],
       ["GET", "/sessions/session-1/sandbox-access"],
       ["GET", "/integration-settings/slack/watched-channels"],
+      ["POST", "/integration-settings/github/app-configuration/check"],
       ["POST", "/sessions/session-1/pr"],
       ["POST", "/sessions/session-1/attachments"],
       ["POST", "/sessions/session-1/ws-token"],

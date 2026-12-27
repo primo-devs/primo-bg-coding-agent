@@ -1081,6 +1081,7 @@ writable Messages tab lets users start direct-message sessions.
    your deployment name from terraform.tfvars)
 4. Wait for the green **"Verified"** checkmark
 5. Under **Subscribe to bot events**, add:
+   - `agent_session_stopped` (shows Slack's stop button while a session works)
    - `app_home_opened` (required for App Home settings)
    - `app_mention`
    - `message.channels` (optional - if you want the bot to see all channel messages)
@@ -1219,6 +1220,13 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Check suites**
    - **Workflow runs** _(required for GitHub workflow-run automations)_
 5. Click **Save changes**
+
+Then open **Settings > Integrations > GitHub** in the web app and run **Check GitHub App
+configuration**. It reads the App and its installation back from GitHub and lists any event or
+permission that is missing, with what stops working without it. Permission changes on an existing
+App only take effect once the installation's owner approves them, so the check also tells you when
+an update is still waiting. The events and permissions it checks are defined in
+`packages/shared/src/github-app-requirements.ts`; the lists in this guide are tested against them.
 
 ### Find Your Bot Username
 

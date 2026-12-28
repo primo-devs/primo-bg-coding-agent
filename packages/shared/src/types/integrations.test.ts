@@ -5,6 +5,7 @@ import {
   DEFAULT_MODAL_MEMORY_MIB,
   DEFAULT_MODAL_VM_CPU_CORES,
   DEFAULT_MODAL_VM_MEMORY_MIB,
+  GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS,
   INTERNAL_TTYD_PORT,
   INTERNAL_VNC_PORT,
   MAX_BUILD_TIMEOUT_SECONDS,
@@ -55,6 +56,29 @@ describe("Slack unbound channel policy", () => {
 
   it.each([null, "team"])("rejects invalid policy %j", (unboundChannels) => {
     expect(slackGlobalSettingsSchema.safeParse({ unboundChannels }).success).toBe(false);
+  });
+});
+
+describe("Slack requireLinkedGitHub setting", () => {
+  it.each([true, false])("accepts %s only at the global level", (requireLinkedGitHub) => {
+    expect(slackGlobalSettingsSchema.parse({ requireLinkedGitHub })).toEqual({
+      requireLinkedGitHub,
+    });
+    expect(
+      integrationSettingsSchemas.slack.global.parse({ defaults: { requireLinkedGitHub } })
+    ).toEqual({ defaults: { requireLinkedGitHub } });
+    expect(slackRepoSettingsSchema.safeParse({ requireLinkedGitHub }).success).toBe(false);
+    expect(integrationSettingsSchemas.slack.repo.safeParse({ requireLinkedGitHub }).success).toBe(
+      false
+    );
+  });
+
+  it.each([null, "yes", 1])("rejects non-boolean value %j", (requireLinkedGitHub) => {
+    expect(slackGlobalSettingsSchema.safeParse({ requireLinkedGitHub }).success).toBe(false);
+    expect(
+      integrationSettingsSchemas.slack.global.safeParse({ defaults: { requireLinkedGitHub } })
+        .success
+    ).toBe(false);
   });
 });
 
@@ -673,5 +697,30 @@ describe("matchRoutingRules", () => {
 
   it("returns an empty array when no keyword is present", () => {
     expect(matchRoutingRules("just a normal message", rules)).toEqual([]);
+  });
+});
+
+describe("GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS", () => {
+  it("starts with the REST login for GitHub Copilot code review", () => {
+    expect(GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS[0]).toEqual({
+      name: "GitHub Copilot code review",
+      login: "copilot-pull-request-reviewer[bot]",
+    });
+  });
+
+  it("includes CodeRabbit Code Review", () => {
+    expect(GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS.map((bot) => bot.login)).toEqual(
+      expect.arrayContaining(["coderabbitai[bot]"])
+    );
+  });
+
+  it("lists unique, normalized bot logins that match how Autofix compares them", () => {
+    const logins = GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS.map((bot) => bot.login);
+
+    expect(new Set(logins).size).toBe(logins.length);
+    for (const login of logins) {
+      expect(login).toMatch(/\[bot\]$/);
+      expect(login).toBe(login.trim().toLowerCase());
+    }
   });
 });

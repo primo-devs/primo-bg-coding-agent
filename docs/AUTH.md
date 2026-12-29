@@ -527,7 +527,7 @@ workspace-owned; use a team-owned GitHub Event automation instead. See
 
 A member can issue personal access tokens under **Settings > Access tokens**, or have an MCP client
 sign in with [OAuth](#oauth-sign-in-for-mcp-clients), so a tool, such as an MCP client connected to
-the control plane's `/mcp` (see the
+the web app's `/mcp` (see the
 [control plane README](../packages/control-plane/README.md#hosted-mcp-server)), can call the control
 plane as them. A token (`oi_pat_…`, sent as `Authorization: Bearer`) acts as its owner within the
 RBAC permissions granted when it was issued. On every request its permissions are the overlap of the
@@ -539,10 +539,12 @@ permission as soon as its owner does, and a suspended owner's tokens are refused
   listing sessions and reading their state, events, messages, diffs, and child sessions; creating a
   session and prompting one; stopping, archiving, unarchiving, and renaming one; listing the teams,
   models, repositories, and environments a new session is started from; reading automations, skills,
-  and the analytics dashboard; creating and triggering automations; and importing skills. A session
-  snapshot read with a token never includes sandbox editor, terminal, or tunnel URLs, and sandbox
-  access, deletion, bulk archiving, child session writes, and pull request creation still refuse
-  tokens. A prompt still has the agent act in the sandbox as the session allows.
+  and the analytics dashboard; creating and triggering automations; and importing skills. With
+  `sessions.read` they also cover downloading a session's screenshots and recordings
+  (`GET /sessions/:id/media/:artifactId`), but not uploading media. A session snapshot read with a
+  token never includes sandbox editor, terminal, or tunnel URLs, and sandbox access, deletion, bulk
+  archiving, child session writes, and pull request creation still refuse tokens. A prompt still has
+  the agent act in the sandbox as the session allows.
 - `GET /me/teams` and `GET /model-preferences` require no permission of a browser user, since every
   active user needs them. A token reaches them only with `sessions.create`: the route's token opt-in
   carries that requirement (`personalAccessTokens: { accept: true, requires: [...] }`), which
@@ -580,16 +582,16 @@ specification describes. The token it receives is an ordinary personal access to
 issued to that client, so every rule above applies to it and it works on every route that accepts
 tokens, not only `/mcp`.
 
-- **Roles.** The web app's origin is the authorization server (the issuer). It serves the RFC 8414
-  metadata, the consent page at `/oauth/authorize`, and the token endpoint at `/oauth/token`, which
-  forwards to the control plane over the `web` service signature. The hosted MCP server is the
-  protected resource: it serves RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp`,
-  with `resource` built from `WORKER_URL`, and its `401` carries
-  `WWW-Authenticate: Bearer resource_metadata=…, scope=…` naming the reads the MCP tools use, within
-  the policy. Sign-in is unavailable without both `WEB_APP_URL` and `WORKER_URL`, or while the
-  policy has tokens turned off, or OAuth sign-in and MCP clients both off. It does not need MCP: an
-  app may sign in to use the API directly, and the protected resource metadata is served only while
-  MCP clients are on.
+- **Roles.** The web app's origin is both the authorization server (the issuer) and the protected
+  resource. It serves the RFC 8414 metadata, the RFC 9728 protected resource metadata at
+  `/.well-known/oauth-protected-resource/mcp`, the consent page at `/oauth/authorize`, the token
+  endpoint at `/oauth/token`, and the hosted MCP server at `/mcp`, forwarding to the control plane
+  over the `web` service signature. `resource` is built from `WEB_APP_URL`, and `/mcp`'s `401`
+  carries `WWW-Authenticate: Bearer resource_metadata=…, scope=…` naming the reads the MCP tools
+  use, within the policy. Sign-in is unavailable without `WEB_APP_URL`, or while the policy has
+  tokens turned off, or OAuth sign-in and MCP clients both off. It does not need MCP: an app may
+  sign in to use the API directly, and the protected resource metadata is served only while MCP
+  clients are on.
 - **Clients.** Clients identify themselves only by client ID metadata documents; there is no dynamic
   registration. The policy lists the client IDs (document URLs) that may sign in, defaulting to
   Claude's hosted apps and Claude Code. Only listed documents are ever fetched, and only after the

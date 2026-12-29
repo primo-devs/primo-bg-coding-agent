@@ -927,9 +927,9 @@ For the full runtime, lifecycle, and configuration model, see
 ### EC2 (AWS-hosted control plane)
 
 When the control plane runs on AWS (see [AWS bring-up](AWS_BRING_UP.md)), sandboxes can run as EC2
-instances in the same account: one instance per session, stopped when idle and started again on the
-next prompt. Set `ec2_sandboxes` in the AWS Terraform environment, build the base AMI, and name it.
-See [EC2 Sandbox Provider](EC2_SANDBOX_PROVIDER.md).
+instances in the same account: one instance per session, stopped when idle, started again on the
+next prompt, and terminated once its retention passes. Set `ec2_sandboxes` in the AWS Terraform
+environment, build the base AMI, and name it. See [EC2 Sandbox Provider](EC2_SANDBOX_PROVIDER.md).
 
 ---
 
@@ -1081,6 +1081,7 @@ writable Messages tab lets users start direct-message sessions.
    your deployment name from terraform.tfvars)
 4. Wait for the green **"Verified"** checkmark
 5. Under **Subscribe to bot events**, add:
+   - `agent_session_stopped` (shows Slack's stop button while a session works)
    - `app_home_opened` (required for App Home settings)
    - `app_mention`
    - `message.channels` (optional - if you want the bot to see all channel messages)
@@ -1219,6 +1220,13 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Check suites**
    - **Workflow runs** _(required for GitHub workflow-run automations)_
 5. Click **Save changes**
+
+Then open **Settings > Integrations > GitHub** in the web app and run **Check GitHub App
+configuration**. It reads the App and its installation back from GitHub and lists any event or
+permission that is missing, with what stops working without it. Permission changes on an existing
+App only take effect once the installation's owner approves them, so the check also tells you when
+an update is still waiting. The events and permissions it checks are defined in
+`packages/shared/src/github-app-requirements.ts`; the lists in this guide are tested against them.
 
 ### Find Your Bot Username
 

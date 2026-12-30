@@ -36,10 +36,11 @@ and organizations apply only to GitHub sign-in, and GitHub still requires a veri
 one of those rules matches. An organization match requires active membership.
 
 These rules are checked when you sign in and on other operations that recheck eligibility, such as
-internal GitHub account-info resolution. Removing someone from an allowlist or GitHub organization
-does not end an ordinary existing browser session; an Administrator or Owner can suspend the member
-when access must be revoked. See [Suspension](#suspension) for live-connection timing and
-limitations.
+internal GitHub account-info resolution. Removing someone from an allowlist does not end an ordinary
+existing browser session; an Administrator or Owner can suspend the member when access must be
+revoked. Removing someone from a GitHub organization is the exception when the GitHub App delivers
+organization events: see [Organization membership changes](#organization-membership-changes). See
+[Suspension](#suspension) for live-connection timing and limitations.
 
 Authentication does not make someone an Owner or Administrator. Every admitted user has exactly one
 workspace role, and new users receive the Member role by default.
@@ -114,6 +115,36 @@ Each admission evaluation reads the current SQL policy; cached auth runtimes do 
 rules. An evaluation already holding an older snapshot may finish under it. A missing, malformed, or
 unreadable policy fails admission closed even for a deployment-matching recovery account. There is
 no environment-only or unsafe-mode fallback on database failure.
+
+### Organization membership changes
+
+When the GitHub App is subscribed to the **Organization** event and the GitHub bot is deployed,
+GitHub reports each `member_removed` to Open-Inspect, which then rechecks the member instead of
+waiting for their next sign-in:
+
+1. It looks the person up by their GitHub user ID, never their login. Someone with no linked GitHub
+   account, or already suspended, is left alone.
+2. It acts only when the organization the person was removed from has an organization rule in the
+   effective policy (deployment and settings rules together). A removal from any other organization
+   cannot have changed anyone's access.
+3. It runs the same admission check as sign-in with the member's stored GitHub credential, against
+   the current policy. A member that another rule still admits, such as a username, an email domain,
+   or another organization, stays active.
+4. If nothing admits them any more, it suspends them as the `github-bot` service: sessions are
+   invalidated and the rest follows [Suspension](#suspension). The workspace audit log records a
+   `workspace.member_status_updated` event with reason `admission_revoked`, the organization, and
+   the GitHub user ID, with no acting user.
+
+An Owner is never suspended this way, even when another Owner remains: the attempt is audited as
+rejected and logged, and an Owner or Administrator must suspend them by hand. This keeps a mistaken
+or forged removal event from taking away workspace ownership. If the policy or the member's GitHub
+credential cannot be read, nothing is suspended and an error is logged; redelivering the event from
+the GitHub App's advanced settings retries it. A member with no stored GitHub credential, such as
+someone known only through the GitHub bot who has never signed in, cannot be rechecked and is left
+alone.
+
+Subscribing needs the Organization permission **Members: Read-only**, and each installation's owner
+must approve it. **Check GitHub App configuration** reports a missing subscription.
 
 ### Authentication Time Budgets
 
@@ -527,7 +558,7 @@ workspace-owned; use a team-owned GitHub Event automation instead. See
 
 A member can issue personal access tokens under **Settings > Access tokens**, or have an MCP client
 sign in with [OAuth](#oauth-sign-in-for-mcp-clients), so a tool, such as an MCP client connected to
-the control plane's `/mcp` (see the
+the web app's `/mcp` (see the
 [control plane README](../packages/control-plane/README.md#hosted-mcp-server)), can call the control
 plane as them. A token (`oi_pat_…`, sent as `Authorization: Bearer`) acts as its owner within the
 RBAC permissions granted when it was issued. On every request its permissions are the overlap of the
@@ -539,10 +570,12 @@ permission as soon as its owner does, and a suspended owner's tokens are refused
   listing sessions and reading their state, events, messages, diffs, and child sessions; creating a
   session and prompting one; stopping, archiving, unarchiving, and renaming one; listing the teams,
   models, repositories, and environments a new session is started from; reading automations, skills,
-  and the analytics dashboard; creating and triggering automations; and importing skills. A session
-  snapshot read with a token never includes sandbox editor, terminal, or tunnel URLs, and sandbox
-  access, deletion, bulk archiving, child session writes, and pull request creation still refuse
-  tokens. A prompt still has the agent act in the sandbox as the session allows.
+  and the analytics dashboard; creating and triggering automations; and importing skills. With
+  `sessions.read` they also cover downloading a session's screenshots and recordings
+  (`GET /sessions/:id/media/:artifactId`), but not uploading media. A session snapshot read with a
+  token never includes sandbox editor, terminal, or tunnel URLs, and sandbox access, deletion, bulk
+  archiving, child session writes, and pull request creation still refuse tokens. A prompt still has
+  the agent act in the sandbox as the session allows.
 - `GET /me/teams` and `GET /model-preferences` require no permission of a browser user, since every
   active user needs them. A token reaches them only with `sessions.create`: the route's token opt-in
   carries that requirement (`personalAccessTokens: { accept: true, requires: [...] }`), which
@@ -580,16 +613,16 @@ specification describes. The token it receives is an ordinary personal access to
 issued to that client, so every rule above applies to it and it works on every route that accepts
 tokens, not only `/mcp`.
 
-- **Roles.** The web app's origin is the authorization server (the issuer). It serves the RFC 8414
-  metadata, the consent page at `/oauth/authorize`, and the token endpoint at `/oauth/token`, which
-  forwards to the control plane over the `web` service signature. The hosted MCP server is the
-  protected resource: it serves RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp`,
-  with `resource` built from `WORKER_URL`, and its `401` carries
-  `WWW-Authenticate: Bearer resource_metadata=…, scope=…` naming the reads the MCP tools use, within
-  the policy. Sign-in is unavailable without both `WEB_APP_URL` and `WORKER_URL`, or while the
-  policy has tokens turned off, or OAuth sign-in and MCP clients both off. It does not need MCP: an
-  app may sign in to use the API directly, and the protected resource metadata is served only while
-  MCP clients are on.
+- **Roles.** The web app's origin is both the authorization server (the issuer) and the protected
+  resource. It serves the RFC 8414 metadata, the RFC 9728 protected resource metadata at
+  `/.well-known/oauth-protected-resource/mcp`, the consent page at `/oauth/authorize`, the token
+  endpoint at `/oauth/token`, and the hosted MCP server at `/mcp`, forwarding to the control plane
+  over the `web` service signature. `resource` is built from `WEB_APP_URL`, and `/mcp`'s `401`
+  carries `WWW-Authenticate: Bearer resource_metadata=…, scope=…` naming the reads the MCP tools
+  use, within the policy. Sign-in is unavailable without `WEB_APP_URL`, or while the policy has
+  tokens turned off, or OAuth sign-in and MCP clients both off. It does not need MCP: an app may
+  sign in to use the API directly, and the protected resource metadata is served only while MCP
+  clients are on.
 - **Clients.** Clients identify themselves only by client ID metadata documents; there is no dynamic
   registration. The policy lists the client IDs (document URLs) that may sign in, defaulting to
   Claude's hosted apps and Claude Code. Only listed documents are ever fetched, and only after the

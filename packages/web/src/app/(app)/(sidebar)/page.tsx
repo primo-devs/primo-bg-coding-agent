@@ -16,7 +16,6 @@ import { isSessionInboxKey } from "@/lib/session-inbox-api";
 import { APP_NAME } from "@/lib/site-config";
 import { MAX_WEB_PROMPT_CHARS } from "@open-inspect/shared/types/websocket";
 import {
-  getSubscriptionProviderForModel,
   type ModelCategory,
   type ReasoningEffort,
   type ValidModel,
@@ -38,7 +37,18 @@ import {
   type SessionTargetPickerProps,
 } from "@/hooks/use-session-target-picker";
 import { SessionTargetPicker } from "@/components/session-target-picker";
-import { ModelReasoningSelector } from "@/components/model-reasoning-selector";
+import {
+  ModelReasoningSelector,
+  type AuthProviderChoice,
+} from "@/components/model-reasoning-selector";
+import { useAuthConnections } from "@/hooks/use-auth-connections";
+import {
+  chooseAgentHarness,
+  chooseAuthConnection,
+  resolveAgentConfig,
+  type AgentConfigContext,
+  type AgentSelection,
+} from "@/lib/auth-connections";
 import { PaperclipIcon, SendIcon } from "@/components/ui/icons";
 import { SessionSkillSelector } from "@/components/session-skill-selector";
 import { PromptSkillTextarea } from "@/components/prompt-skill-autocomplete";
@@ -50,27 +60,15 @@ import {
 } from "@/hooks/use-managed-skills";
 import type { SessionTargetRequestFields } from "@/lib/session-target";
 import type { PromptSkillSuggestionSource } from "@/lib/prompt-skill-completion";
-import type {
-  ModelProviderSelections,
-  ModelProviderAccount,
-  ModelProviderAccountDefault,
-  ProviderAuthSelection,
-  SubscriptionProviderId,
-} from "@open-inspect/shared/types/provider-accounts";
-import type { ModelProviderConnectionStatus } from "@open-inspect/shared/model-providers";
 import { useModelProviders } from "@/hooks/use-model-providers";
-import {
-  apiKeyStatusFor,
-  harnessesWithCredentials,
-  usableCredentialCount,
-} from "@/lib/provider-credentials";
-import { ProviderAuthControls } from "@/components/provider-auth-controls";
+import { harnessesWithCredentials } from "@/lib/provider-credentials";
 import { NoConnectedModelsNotice } from "@/components/model-provider-connection-notice";
 import { useProviderAccounts } from "@/hooks/use-provider-accounts";
 import { useWarmDraftSession, type WarmDraftSessionRequest } from "@/hooks/use-warm-draft-session";
 import { useCurrentUserAuthorization } from "@/hooks/use-current-user-authorization";
 import { useActiveTeam } from "@/hooks/use-active-team";
 import { usePromptDraft } from "@/hooks/use-prompt-draft";
+import { useNewSessionLink } from "@/hooks/use-new-session-link";
 import { NEW_SESSION_PROMPT_DRAFT_ID } from "@/lib/prompt-drafts";
 import type { SessionVisibility } from "@open-inspect/shared/types/teams";
 import {
@@ -78,10 +76,7 @@ import {
   resolveComposerAccess,
   type ComposerAccessDraft,
 } from "@/lib/composer-access";
-import {
-  buildInteractiveProviderRoutingIdentity,
-  providerSelectionUsable,
-} from "@/lib/provider-selection";
+import { buildInteractiveProviderRoutingIdentity } from "@/lib/provider-selection";
 import type { TeamResponse } from "@/hooks/use-teams";
 
 const LAST_SESSION_ACCESS_STORAGE_KEY = "open-inspect-last-session-access";
@@ -174,7 +169,12 @@ export default function Home() {
       // Storage is optional.
     }
   }, [accessContextReady, accessStorageKey, contextKey]);
-  const { prompt, setPrompt, clearSubmittedPrompt } = usePromptDraft(NEW_SESSION_PROMPT_DRAFT_ID);
+  const {
+    prompt,
+    hydrated: promptDraftHydrated,
+    setPrompt,
+    clearSubmittedPrompt,
+  } = usePromptDraft(NEW_SESSION_PROMPT_DRAFT_ID);
   const [warmRequested, setWarmRequested] = useState(false);
   const [skillSelection, setSkillSelection] = useState<SessionSkillSelection>({ mode: "all" });
   const providerAccounts = useProviderAccounts();
@@ -193,6 +193,48 @@ export default function Home() {
     availableHarnesses,
   });
   const { selectedModel, reasoningEffort, harness, providerSelections } = preferences;
+  // The authentication provider is chosen first; the agent, model and effort offered follow from it.
+  const { connections } = useAuthConnections({
+    enabledModels: models.enabledModels,
+    providerConnections: models.providerConnections,
+  });
+  const agentContext: AgentConfigContext = {
+    connections,
+    enabledModelOptions: models.enabledModelOptions,
+    providerConnections: models.providerConnections,
+  };
+  const agentSelection: AgentSelection = {
+    harness,
+    model: selectedModel,
+    reasoningEffort: reasoningEffort ?? "",
+    providerSelections,
+  };
+  const agentView = resolveAgentConfig(agentSelection, agentContext);
+  const authProvider: AuthProviderChoice = {
+    connections: agentView.connections,
+    value: agentView.connection,
+    onChange: (connection) =>
+      preferences.handleAgentSelectionChange(
+        chooseAuthConnection(agentSelection, connection, agentContext)
+      ),
+  };
+  // A web intent fills the composer without warming a draft session: nothing starts until the
+  // person edits the prompt or presses Send.
+  const { cancelPendingRepository } = useNewSessionLink({
+    promptReady: promptDraftHydrated,
+    prompt,
+    setPrompt,
+    repos: picker.repos,
+    reposLoading: picker.loadingRepos,
+    selectRepository: picker.pickerProps.onTargetSelectValueChange,
+    selectRepositories: picker.pickerProps.onMultiSelectionChange,
+    availableHarnesses,
+    harness,
+    selectHarness: preferences.handleHarnessChange,
+    modelsLoading: models.loading,
+    modelOptions: preferences.modelOptions,
+    selectModel: preferences.handleModelChange,
+  });
   const targetRequestFields = buildRequestFields();
   const currentSkillPreviewTarget = session ? skillPreviewTarget(targetRequestFields) : null;
   // Fetch the preview for the anticipated target so it loads with the picker's catalogs, but
@@ -293,7 +335,18 @@ export default function Home() {
     <HomeContent
       isAuthenticated={!!session}
       canCreateSession={canCreateSession}
-      picker={picker.pickerProps}
+      picker={{
+        ...picker.pickerProps,
+        // A person's own target choice wins over a linked repository still waiting to load.
+        onTargetSelectValueChange: (value) => {
+          cancelPendingRepository();
+          picker.pickerProps.onTargetSelectValueChange(value);
+        },
+        onMultiSelectionChange: (repoFullNames) => {
+          cancelPendingRepository();
+          picker.pickerProps.onMultiSelectionChange(repoFullNames);
+        },
+      }}
       targetKind={sessionTarget?.kind}
       access={{
         teams,
@@ -319,9 +372,14 @@ export default function Home() {
       setSelectedModel={preferences.handleModelChange}
       reasoningEffort={reasoningEffort}
       setReasoningEffort={preferences.handleReasoningEffortChange}
+      authProvider={authProvider}
       harness={harness}
-      setHarness={preferences.handleHarnessChange}
-      availableHarnesses={availableHarnesses}
+      setHarness={(next) =>
+        preferences.handleAgentSelectionChange(
+          chooseAgentHarness(agentSelection, next, agentContext)
+        )
+      }
+      availableHarnesses={agentView.harnessOptions}
       noHarnessAvailable={preferences.noHarnessAvailable}
       noConnectedModels={
         preferences.modelAvailability.status === "unavailable" &&
@@ -331,7 +389,6 @@ export default function Home() {
             }
           : null
       }
-      modelProviders={modelProviders}
       prompt={prompt}
       handlePromptChange={(value) => {
         setPrompt(value);
@@ -354,20 +411,13 @@ export default function Home() {
           void launch.submit();
         },
       }}
-      modelOptions={preferences.modelOptions}
+      modelOptions={agentView.modelOptions}
       skillSelection={skillSelection}
       setSkillSelection={setSkillSelection}
       skillPreviewTarget={currentSkillPreviewTarget}
       skillPreview={skillPreview}
       skillPreviewLoading={skillPreviewLoading}
       skillSuggestions={skillSuggestions}
-      providerSelections={providerSelections}
-      onProviderSelectionChange={preferences.handleProviderSelectionChange}
-      providerAccounts={{
-        accounts: providerAccounts.accounts,
-        defaults: providerAccounts.defaults,
-        defaultsKnown: providerAccounts.defaultsKnown,
-      }}
     />
   );
 }
@@ -386,12 +436,12 @@ function HomeContent({
   setSelectedModel,
   reasoningEffort,
   setReasoningEffort,
+  authProvider,
   harness,
   setHarness,
   availableHarnesses,
   noHarnessAvailable,
   noConnectedModels,
-  modelProviders,
   prompt,
   handlePromptChange,
   attachments,
@@ -403,9 +453,6 @@ function HomeContent({
   skillPreview,
   skillPreviewLoading,
   skillSuggestions,
-  providerSelections,
-  onProviderSelectionChange,
-  providerAccounts,
 }: {
   isAuthenticated: boolean;
   canCreateSession: boolean;
@@ -426,6 +473,7 @@ function HomeContent({
   setSelectedModel: (value: ValidModel) => void;
   reasoningEffort: ReasoningEffort | undefined;
   setReasoningEffort: (value: ReasoningEffort | undefined) => void;
+  authProvider: AuthProviderChoice;
   harness: HarnessId;
   setHarness: (value: HarnessId) => void;
   availableHarnesses?: readonly HarnessId[];
@@ -433,7 +481,6 @@ function HomeContent({
   /** The harness can run enabled models, but none from a connected provider. */
   /** Set when the harness can reach no provider of the models it runs. */
   noConnectedModels: { subscriptionOnlyProviders?: string[] } | null;
-  modelProviders: ModelProviderConnectionStatus[];
   prompt: string;
   handlePromptChange: (value: string) => void;
   attachments: {
@@ -457,16 +504,6 @@ function HomeContent({
   skillPreview: SkillResolutionPreviewResponse | null;
   skillPreviewLoading: boolean;
   skillSuggestions: PromptSkillSuggestionSource;
-  providerSelections: ModelProviderSelections;
-  onProviderSelectionChange: (
-    provider: SubscriptionProviderId,
-    selection: ProviderAuthSelection | undefined
-  ) => void;
-  providerAccounts: {
-    accounts: ModelProviderAccount[];
-    defaults: ModelProviderAccountDefault[];
-    defaultsKnown: boolean;
-  };
 }) {
   const { isOpen } = useSidebarContext();
   const { shortcuts, labels } = useKeyboardShortcuts();
@@ -488,24 +525,6 @@ function HomeContent({
     handleDragLeave,
   } = useAttachmentDropZone({ locked: attachmentsLocked, onAdd: attachments.onAdd });
   const { repos, loadingRepos } = picker;
-  const selectedProvider = getSubscriptionProviderForModel(selectedModel);
-  // One usable connection leaves nothing to choose, so the control is hidden.
-  const credentialCount = selectedProvider
-    ? usableCredentialCount(harness, selectedProvider, modelProviders, providerAccounts.accounts)
-    : undefined;
-  // A stored pin that is not usable keeps the control visible so it can be replaced.
-  const pinnedSelection = selectedProvider ? providerSelections[selectedProvider] : undefined;
-  const pinUnusable =
-    !!selectedProvider &&
-    !!pinnedSelection &&
-    !providerSelectionUsable(
-      selectedProvider,
-      pinnedSelection,
-      providerAccounts.accounts,
-      modelProviders
-    );
-  const showProviderAuth =
-    !!selectedProvider && (credentialCount === undefined || credentialCount > 1 || pinUnusable);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
@@ -642,6 +661,7 @@ function HomeContent({
                       items={modelOptions}
                       onModelChange={setSelectedModel}
                       onReasoningEffortChange={setReasoningEffort}
+                      authProvider={authProvider}
                       harness={harness}
                       onHarnessChange={setHarness}
                       availableHarnesses={availableHarnesses}
@@ -656,25 +676,6 @@ function HomeContent({
                       previewLoading={skillPreviewLoading}
                       disabled={creating}
                     />
-
-                    {selectedProvider && showProviderAuth && (
-                      <ProviderAuthControls
-                        harness={harness}
-                        apiKey={apiKeyStatusFor(modelProviders, selectedProvider)}
-                        variant="menu"
-                        provider={selectedProvider}
-                        accounts={providerAccounts.accounts}
-                        defaultValue={providerAccounts.defaults.find(
-                          (item) => item.provider === selectedProvider
-                        )}
-                        defaultKnown={providerAccounts.defaultsKnown}
-                        value={providerSelections[selectedProvider]}
-                        disabled={creating}
-                        onChange={(selection) =>
-                          onProviderSelectionChange(selectedProvider, selection)
-                        }
-                      />
-                    )}
                   </div>
                 </div>
               </div>

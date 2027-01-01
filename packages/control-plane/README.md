@@ -284,20 +284,6 @@ provider has no such model for the key). Other provider failures (a timeout, ano
 refusal, or malformed output) answer 502 `classification_failed`; a settings or credential storage
 failure answers 503 `classification_unavailable`. See `@open-inspect/shared/classification`.
 
-**Rolling back to an image without classification settings:** the previous image's strict settings
-schema rejects `defaults.classificationModel`, so every read of the Slack and Linear settings rows
-fails there once a model is saved. Before restoring that image, remove only that key from both rows,
-which keeps the other settings:
-
-```sql
-UPDATE integration_settings
-SET settings = json_remove(settings, '$.defaults.classificationModel')
-WHERE integration_id IN ('slack', 'linear');
-```
-
-Run it with `wrangler d1 execute <database> --remote --command "…"`. After rolling forward again,
-choose the classification model in each integration's settings.
-
 ### Image Builds
 
 One scope-generic route family manages prebuilt images for both scope kinds — `repo` (a
@@ -472,19 +458,20 @@ clients sign in with it. A ceiling that allows a permission must also allow its 
 
 ### OAuth sign-in
 
-The web app's origin is the issuer. It serves `/.well-known/oauth-authorization-server`, the consent
-page at `/oauth/authorize`, and `/oauth/token`, each backed by a route here:
+The web app's origin is both the issuer and the protected resource. It serves
+`/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource/mcp`, the consent
+page at `/oauth/authorize`, `/oauth/token`, and `/mcp`, each backed by a route here:
 
-| Endpoint                                        | Method | Auth                 | Description                                                 |
-| ----------------------------------------------- | ------ | -------------------- | ----------------------------------------------------------- |
-| `/.well-known/oauth-protected-resource/mcp`     | GET    | public               | RFC 9728 metadata for `/mcp`; `404` while sign-in is off    |
-| `/internal/oauth/authorization-server-metadata` | GET    | `web` service        | RFC 8414 metadata the web app publishes; `404` while off    |
-| `/internal/oauth/token`                         | POST   | `web` service        | Exchange a code for a token (the web app forwards the form) |
-| `/oauth/authorize/check`                        | POST   | browser, active self | What the consent page shows for an authorization request    |
-| `/oauth/authorize/approve`                      | POST   | browser, active self | Record the member's approval as a code → `{ redirectUrl }`  |
+| Endpoint                                        | Method | Auth                 | Description                                                        |
+| ----------------------------------------------- | ------ | -------------------- | ------------------------------------------------------------------ |
+| `/internal/oauth/protected-resource-metadata`   | GET    | `web` service        | RFC 9728 metadata the web app publishes for `/mcp`; `404` when off |
+| `/internal/oauth/authorization-server-metadata` | GET    | `web` service        | RFC 8414 metadata the web app publishes; `404` while off           |
+| `/internal/oauth/token`                         | POST   | `web` service        | Exchange a code for a token (the web app forwards the form)        |
+| `/oauth/authorize/check`                        | POST   | browser, active self | What the consent page shows for an authorization request           |
+| `/oauth/authorize/approve`                      | POST   | browser, active self | Record the member's approval as a code → `{ redirectUrl }`         |
 
-Sign-in is available only with both `WEB_APP_URL` (the issuer) and `WORKER_URL` (the MCP server is
-`<WORKER_URL>/mcp`), and while the policy has tokens on and either OAuth sign-in or MCP clients on;
+Sign-in is available only with `WEB_APP_URL` (the web app's origin, where the MCP server is
+`<WEB_APP_URL>/mcp`), and while the policy has tokens on and either OAuth sign-in or MCP clients on;
 the protected resource metadata is served only while MCP clients are on. Clients are identified by
 client ID metadata documents from the policy's `oauthClientIds`; only listed documents are fetched,
 without redirects, capped at 5 KiB and 5 seconds. Codes use PKCE S256 and are held as hashes in
@@ -637,9 +624,6 @@ sessions index, repo metadata, and encrypted secrets:
   Replaces the former `repo_images` and `environment_images` tables (dropped in migrations
   0039/0040). The control-plane scheduler naturally rebuilds enabled scopes; no legacy backfill job
   is required.
-- `integration_environment_settings`: environment-level integration-setting overrides (sandbox,
-  code-server), the top layer above `integration_settings` (global) and `integration_repo_settings`
-  (per-repo).
 
 Automations:
 
@@ -659,11 +643,22 @@ Automations:
   firing-time repository snapshot (`repo_owner/repo_name/repo_id/base_branch`) and the session
   linkage. Firing keys live on the invocation, not the run.
 
-Sign-in rules:
+Workspace settings (migration 0115):
 
-- `workspace_admission_policy`: the single row of managed sign-in rules (`rules_json`, `revision`,
-  `updated_at`, `updated_by_user_id_snapshot`), added in migration 0093. Migration 0094 dropped its
-  `writes_frozen` column.
+- `settings`: one row per setting, keyed by `(scope_type, scope_id, setting_category, key)`, holding
+  a JSON `value_json`, a row `version` (starts at 1, advances on every change), `created_at`,
+  `updated_at`, and `updated_by_user_id_snapshot`. A setting with no row reads as the default its
+  definition names (version 0), except `security` / `api_access_policy`, whose row is required: a
+  read without it fails, and `0115` may write it at version 0. See `src/db/setting-definitions.ts`
+  and `SettingsStore`.
+- `security` / `admission_rules`: the managed sign-in rules. This replaced the single-row
+  `workspace_admission_policy` table (migrations 0093 and 0094), which 0115 migrated and dropped.
+- `security` / `api_access_policy`: the API policy. Replaced
+  `workspace_personal_access_token_policy`.
+- `models` / `enabled_models`: the enabled model list. Replaced `model_preferences`.
+- `<integration id>` / `config`: integration settings, resolved global (workspace scope), then repo,
+  then environment (sandbox, code-server). Replaced the three `integration*_settings` tables.
+- `preferences` / `include_personal_memories`, `preferences` / `keyboard_shortcuts`: user scope.
 
 Managed MCP (migration 0095):
 
@@ -682,9 +677,6 @@ Personal access tokens:
   cleartext `display_prefix`, `expires_at` (required), and minute-resolution `last_used_at`.
   Deleting the owner deletes their tokens.
 - `personal_access_token_permissions`: a token's grant, one row per RBAC permission.
-- `workspace_personal_access_token_policy`: the single API policy row (`enabled`, `mcp_enabled`,
-  `oauth_enabled`, `oauth_client_ids_json`, `max_lifetime_days`, `allowed_permissions_json`,
-  `revision`); a `NULL` limit means the system's own.
 
 ## Browser Authentication
 
@@ -880,10 +872,12 @@ Two independent checks bound what a token can do, and both must pass:
   its grant or its owner, and loses a permission as soon as its owner does. A suspended owner's
   tokens are refused.
 
-Routes that accept tokens today are the ones the MCP server's tools use. `router.policy.test.ts`
-pins this list, so adding to it is a visible change:
+Most routes that accept tokens today are the ones the MCP server's tools use.
+`router.policy.test.ts` pins the full list, so adding to it is a visible change:
 
 - reading sessions: `GET /sessions` and `/sessions/:id{,/events,/messages,/diff}`
+- downloading a session's screenshots and recordings: `GET /sessions/:id/media/:artifactId`, which
+  no MCP tool uses
 - creating a session (`POST /sessions`) and prompting one (`POST /sessions/:id/prompt`)
 - a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive}` and
   `PATCH /sessions/:id/title`
@@ -901,19 +895,21 @@ pins this list, so adding to it is a visible change:
 
 #### Hosted MCP server
 
-`/mcp` serves the MCP tools (`src/mcp-tools/`) over Streamable HTTP, statelessly: each request gets
-a fresh MCP server, nothing is kept between requests, and `GET` and `DELETE` answer `405`. One
-request is one message: JSON-RPC batches and `subscriptions/listen` are refused. The route is
-handler-authenticated and grants nothing itself. It answers `404` while the API policy's
-`mcp_enabled` is off, refuses a browser `Origin` whose hostname is not that of `WEB_APP_URL` or
-`WORKER_URL`, and requires a live personal access token (a `401` with a `Bearer` challenge
-otherwise, and also when a service signature is present). While [OAuth sign-in](#oauth-sign-in) is
-available the challenge carries `resource_metadata` and the read-only `scope`, and a tool call by a
-token issued through sign-in that lacks a permission the tool needs, which its owner could grant,
-answers `403` with `error="insufficient_scope"` and the full scope set instead of running. Each tool
-call is then a request to this same app, made in-process with the same bearer token, so the route it
-reaches admits, narrows, and audits it exactly as a direct API call. Tool arguments are never
-logged. The local stdio server in `packages/mcp-server` registers the same tools and is deprecated.
+The web app serves `/mcp` on its own origin and forwards requests over the signed `service:web`
+channel to `/internal/mcp` here, moving the client's `Authorization` header into
+`X-OpenInspect-Mcp-Authorization`. `/internal/mcp` serves the MCP tools (`src/mcp-tools/`) over
+Streamable HTTP, statelessly: each request gets a fresh MCP server, nothing is kept between
+requests, and `GET` and `DELETE` answer `405`. One request is one message: JSON-RPC batches and
+`subscriptions/listen` are refused. The route is `web`-service-authenticated and grants nothing
+itself. It answers `404` while the API policy's `mcp_enabled` is off, refuses a browser `Origin`
+whose hostname is not that of `WEB_APP_URL`, and requires a live personal access token in
+`X-OpenInspect-Mcp-Authorization` (a `401` with a `Bearer` challenge otherwise). While
+[OAuth sign-in](#oauth-sign-in) is available the challenge carries `resource_metadata` and the
+read-only `scope`, and a tool call by a token issued through sign-in that lacks a permission the
+tool needs, which its owner could grant, answers `403` with `error="insufficient_scope"` and the
+full scope set instead of running. Each tool call is then a request to this same app, made
+in-process with the same bearer token, so the route it reaches admits, narrows, and audits it
+exactly as a direct API call. Tool arguments are never logged.
 
 Five rules reach past route admission:
 

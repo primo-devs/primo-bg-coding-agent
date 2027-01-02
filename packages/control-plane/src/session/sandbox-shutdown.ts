@@ -11,17 +11,20 @@ import {
 } from "@open-inspect/shared/types/sandbox-shutdown";
 import type { AlarmScheduler, BackgroundTasks } from "../platform-ports";
 import type { Logger } from "../logger";
+import { SandboxSnapshotNotDeliveredError } from "../sandbox/provider";
 import type { SandboxLifetime, SandboxProvider } from "../sandbox/provider";
 import { parsePersistedSandboxSettings } from "../sandbox/settings";
 import type {
   SandboxCheckpointFollowUp,
   SandboxCheckpointOutcome,
+  SandboxExpiryOutcome,
   SandboxGeneration,
   SandboxStartupDecision,
   SandboxWorkAdmission,
 } from "../sandbox/lifecycle/ports";
 import { ShutdownRecoveryRejectedError } from "../sandbox/lifecycle/ports";
 import type { ShutdownLifecyclePolicy } from "../sandbox/lifecycle/shutdown-policy";
+import { retentionEndsAt, type SandboxRetentionConfig } from "../sandbox/lifecycle/retention";
 import { DEFAULT_HEARTBEAT_CONFIG, isDeadSandboxStatus } from "../sandbox/lifecycle/decisions";
 import { interruptionMessage, SANDBOX_REPLACED_ERROR } from "./interruption-messages";
 import { legacyShutdownRecord } from "./legacy-shutdown-record";
@@ -32,7 +35,7 @@ import type { MessageFailureService } from "./message-failure-service";
 import type { SessionMessenger } from "./messenger";
 import type { SessionWebSocketManager } from "./websocket-manager";
 import type { EventRepository } from "./event-repository";
-import { persistSessionWarning } from "./session-warnings";
+import { persistSessionWarning, stateDiscardedWarning } from "./session-warnings";
 import { decideCheckpointSettlement, type CheckpointSettlement } from "./checkpoint-settlement";
 import type {
   CaptureOperation,
@@ -47,11 +50,28 @@ const MARGIN_MS = 30_000;
 /** How long a sandbox whose save failed is kept for another attempt. */
 const RETRY_WINDOW_MS = 30 * 60_000;
 
+/** Phases in which nothing is under way on a sandbox that has stopped. */
+const EXPIRABLE_PHASES: ReadonlySet<ShutdownRecord["phase"]> = new Set([
+  "running",
+  "saved",
+  "failed",
+  "unknown",
+]);
+
 const LOST_CHECKPOINT_ERROR = "Checkpoint result was lost during a control-plane restart.";
 const UNCONFIRMED_CHECKPOINT_ERROR =
   "Checkpoint provider outcome is unknown; destructive follow-up remains held.";
 const RELEASED_CHECKPOINT_WARNING =
   "An automatic save of this sandbox could not be confirmed. The sandbox is still running with your work and the session has resumed; the next save will include it.";
+
+/** The provider never received the request, so the source is unchanged and nothing was captured. */
+function undeliveredSaveError(error: SandboxSnapshotNotDeliveredError): string {
+  return `The save request did not reach the provider, so nothing was captured and the sandbox is unchanged (${error.message}).`;
+}
+
+function undeliveredCheckpointWarning(error: SandboxSnapshotNotDeliveredError): string {
+  return `An automatic save of this sandbox failed: ${undeliveredSaveError(error)} The sandbox is still running with your work and the session has resumed; the next save will include it.`;
+}
 
 class ShutdownDeadlineError extends Error {}
 
@@ -170,7 +190,7 @@ export class SandboxShutdownCoordinator {
       (previous.phase === "saved" ||
         (previous.phase === "restoring" && previous.restoreInvoked !== true));
     let next!: ShutdownRecord;
-    const failure = this.deps.session.transaction(() => {
+    const { failure, warning } = this.deps.session.transaction(() => {
       const replacedSandboxId = this.deps.sandbox.getSandbox()?.modal_sandbox_id;
       persistSandboxRow();
       const row = this.deps.sandbox.getSandbox();
@@ -192,14 +212,21 @@ export class SandboxShutdownCoordinator {
         restoreInvoked: restoring ? false : undefined,
       };
       this.deps.store.write(next);
-      if (row.modal_sandbox_id === replacedSandboxId) return null;
+      // The manager infers lost state from a heartbeat, which a failed resume clears.
+      const notice = previous?.retentionEnded ? stateDiscardedWarning(previous.generation) : null;
+      const warning =
+        notice &&
+        persistSessionWarning(this.deps.events, notice.message, notice.eventId, this.now());
+      if (row.modal_sandbox_id === replacedSandboxId) return { failure: null, warning };
       const message = this.deps.messages.getProcessingMessage();
-      return message
+      const failure = message
         ? this.deps.failures.record(message.id, SANDBOX_REPLACED_ERROR, this.now(), "processing")
         : null;
+      return { failure, warning };
     });
     this.activeRestoreGeneration = restoring ? next.generation : null;
     this.announce(next);
+    if (warning) this.broadcast({ type: "sandbox_event", event: warning });
     if (failure) {
       this.deps.failures.deliver(failure);
       this.broadcast({ type: "processing_status", isProcessing: false });
@@ -768,7 +795,7 @@ export class SandboxShutdownCoordinator {
           return;
         }
       }
-      if (this.ownsDiscard(claim)) this.completeDiscard(claim);
+      if (this.ownsDiscard(claim)) this.completeDiscard(claim, "requested");
     } finally {
       this.discardingOperation = null;
     }
@@ -779,7 +806,48 @@ export class SandboxShutdownCoordinator {
     return this.current(claim) && current?.discarding === claim.discarding;
   }
 
-  private completeDiscard(state: ShutdownRecord): void {
+  /**
+   * Gives up a stopped sandbox whose retention has ended, so the next start is
+   * fresh. Unlike `discard`, nothing needs stopping first, so the session lets
+   * go before its caller deletes the source: there is no window in which a
+   * prompt could resume it, and nothing to finish after a restart.
+   */
+  expireStopped(providerObjectId: string, retention: SandboxRetentionConfig): SandboxExpiryOutcome {
+    const row = this.deps.sandbox.getSandbox();
+    const state = this.normalizeInterruptedRestore();
+    const references = [row?.modal_object_id, state?.providerObjectId, state?.receipt?.artifactId];
+    if (!row || !references.includes(providerObjectId)) return "unreferenced";
+
+    if (
+      !state ||
+      !this.current(state) ||
+      this.recordedOnOtherProvider(state) ||
+      !EXPIRABLE_PHASES.has(state.phase) ||
+      // Only a running record needs the row to say it stopped: nothing updates
+      // the row of a save or restore whose outcome was lost.
+      (state.phase === "running" && !isDeadSandboxStatus(row.status)) ||
+      this.discardingOperation !== null ||
+      !this.canDiscard(state) ||
+      this.canRetryShutdown(state) ||
+      this.deps.messages.getPendingOrProcessingCount() > 0
+    )
+      return "in_use";
+
+    // A save whose confirmation was lost left no receipt; the last sign of
+    // life bounds when such a sandbox stopped.
+    const stoppedAtMs = Math.max(
+      row.created_at,
+      row.last_activity ?? 0,
+      row.last_heartbeat ?? 0,
+      state.receipt?.savedAtMs ?? 0
+    );
+    if (this.now() < retentionEndsAt(this.deps.session.getSession()!, stoppedAtMs, retention))
+      return "retained";
+    this.completeDiscard(state, "retention_ended");
+    return "expired";
+  }
+
+  private completeDiscard(state: ShutdownRecord, reason: "requested" | "retention_ended"): void {
     const next: ShutdownRecord = {
       phase: "running",
       generation: state.generation,
@@ -791,6 +859,7 @@ export class SandboxShutdownCoordinator {
       drainAtMs: null,
       generationReady: false,
       lifecyclePolicy: state.lifecyclePolicy,
+      ...(reason === "retention_ended" ? { retentionEnded: true } : {}),
     };
     this.deps.session.transaction(() => {
       if (!this.deps.sandbox.discardSandboxState(state.generation))
@@ -799,6 +868,7 @@ export class SandboxShutdownCoordinator {
     });
     this.deps.log?.info("Sandbox discarded", {
       event: "sandbox.discarded",
+      reason,
       sandbox_id: state.generation.sandboxId,
       previous_phase: state.phase,
       had_recovery_point: !!state.receipt,
@@ -941,10 +1011,39 @@ export class SandboxShutdownCoordinator {
         imageId: result.imageId,
         sourceStopped: result.sourceStopped,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof SandboxSnapshotNotDeliveredError)
+        return this.endUndeliveredCheckpoint(id, op, error);
       await this.endCheckpoint(id, true);
       return { outcome: "unknown" };
     }
+  }
+
+  /**
+   * A checkpoint whose request never reached the provider has no capture to
+   * wait for. A routine one gives the runtime back at once with the real error
+   * on the timeline. One that stops its source afterwards keeps the sandbox
+   * held, as any failed save does, because nothing was saved to stop it for.
+   */
+  private async endUndeliveredCheckpoint(
+    id: string,
+    op: CaptureOperation,
+    error: SandboxSnapshotNotDeliveredError
+  ): Promise<SandboxCheckpointOutcome> {
+    const outcome = { outcome: "failed" as const, error: undeliveredSaveError(error) };
+    if (this.checkpointOperationId !== id) return outcome;
+    if (this.settles(op)) {
+      const released = this.releaseCheckpoint(op, {
+        warning: undeliveredCheckpointWarning(error),
+        key: "failed",
+        log: "Sandbox checkpoint request was not delivered; released",
+      });
+      await this.endCheckpoint(id, false);
+      if (released === "released") this.notifyLifecycleChange();
+      return outcome;
+    }
+    await this.endCheckpoint(id, false, outcome.error);
+    return outcome;
   }
 
   private ownsCheckpoint(state: ShutdownRecord, id: string): boolean {
@@ -958,7 +1057,8 @@ export class SandboxShutdownCoordinator {
     );
   }
 
-  private async endCheckpoint(id: string, uncertain: boolean): Promise<void> {
+  /** `failure` ends the checkpoint as a failed save that the provider never received. */
+  private async endCheckpoint(id: string, uncertain: boolean, failure?: string): Promise<void> {
     if (this.checkpointOperationId !== id) return;
     this.checkpointOperationId = null;
     const state = this.deps.store.read();
@@ -972,6 +1072,10 @@ export class SandboxShutdownCoordinator {
     )
       return;
     if (!this.ownsCheckpoint(state, id)) return;
+    if (failure !== undefined) {
+      this.fail({ ...state, checkpointInFlight: false, captureOp: undefined }, "failed", failure);
+      return;
+    }
     if (uncertain) {
       const op = state.captureOp;
       if (this.settles(op)) {
@@ -1342,7 +1446,14 @@ export class SandboxShutdownCoordinator {
    * release commits. The caller drains, and the alarm handler wakes queued
    * work afterwards.
    */
-  private releaseCheckpoint(op: CaptureOperation): "released" | "superseded" | "not_releasable" {
+  private releaseCheckpoint(
+    op: CaptureOperation,
+    notice: { warning: string; key: string; log: string } = {
+      warning: RELEASED_CHECKPOINT_WARNING,
+      key: "released",
+      log: "Unconfirmed sandbox checkpoint released",
+    }
+  ): "released" | "superseded" | "not_releasable" {
     const now = this.now();
     const result = this.deps.session.transaction(() => {
       const state = this.deps.store.read();
@@ -1371,14 +1482,14 @@ export class SandboxShutdownCoordinator {
       this.deps.sandbox.updateSandboxLastActivity(now);
       const warning = persistSessionWarning(
         this.deps.events,
-        RELEASED_CHECKPOINT_WARNING,
-        `capture:${op.id}:released`,
+        notice.warning,
+        `capture:${op.id}:${notice.key}`,
         now
       );
       return { outcome: "released" as const, released, rowChanged, warning };
     });
     if (result.outcome !== "released") return result.outcome;
-    this.logCapture("Unconfirmed sandbox checkpoint released", { op, decision: "release" });
+    this.logCapture(notice.log, { op, decision: "release" });
     this.announce(result.released);
     if (result.rowChanged) {
       this.broadcast({ type: "sandbox_status", status: "ready" });
@@ -1550,15 +1661,19 @@ export class SandboxShutdownCoordinator {
       if (sourceStopped) this.finish(retiring);
       else await this.retire(retiring);
     } catch (error) {
-      if (this.owns(capturing))
-        failed = this.fail(
-          capturing,
-          "unknown",
-          error instanceof ShutdownDeadlineError
-            ? "The save did not finish before its deadline; its result is unknown."
-            : "The provider did not confirm the save. The previous recovery point is unchanged.",
-          true
-        );
+      if (this.owns(capturing)) {
+        if (error instanceof SandboxSnapshotNotDeliveredError)
+          failed = this.fail(capturing, "failed", undeliveredSaveError(error), true);
+        else
+          failed = this.fail(
+            capturing,
+            "unknown",
+            error instanceof ShutdownDeadlineError
+              ? "The save did not finish before its deadline; its result is unknown."
+              : "The provider did not confirm the save. The previous recovery point is unchanged.",
+            true
+          );
+      }
     } finally {
       this.activeOperation = null;
       // Re-arm after releasing ownership: an overdue alarm may be delivered immediately.

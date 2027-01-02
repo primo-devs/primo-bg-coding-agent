@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => {
   return {
     userId: "user-1",
     routerPush: vi.fn(),
+    toast: vi.fn(),
     toastError: vi.fn(),
     mutateMock: vi.fn(),
     reposValue: [] as Array<{
@@ -152,7 +153,9 @@ vi.mock("@/hooks/use-active-team", () => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.routerPush }),
 }));
-vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
+vi.mock("sonner", () => ({
+  toast: Object.assign((...args: unknown[]) => mocks.toast(...args), { error: mocks.toastError }),
+}));
 
 vi.mock("swr", () => ({
   // Home uses the default export only for the picker's prebuild-status text.
@@ -174,12 +177,18 @@ vi.mock("@/components/sidebar-layout", () => ({
 
 vi.mock("@/components/model-reasoning-selector", () => ({
   ModelReasoningSelector: ({
+    authProvider,
     disabled,
     harness,
     onHarnessChange,
     onModelChange,
     availableHarnesses,
   }: {
+    authProvider?: {
+      connections: readonly { id: string; providerName: string; label: string }[];
+      value: { id: string } | undefined;
+      onChange: (connection: { id: string; providerName: string; label: string }) => void;
+    };
     availableHarnesses?: readonly string[];
     disabled?: boolean;
     harness?: string | null;
@@ -193,9 +202,15 @@ vi.mock("@/components/model-reasoning-selector", () => ({
         aria-label={harness ? `Agent, model and effort: ${harness}` : "Model and effort"}
         data-agent-editable={onHarnessChange ? "true" : "false"}
         data-available-harnesses={availableHarnesses?.join(",")}
+        data-auth-provider={authProvider?.value?.id}
       >
         Model and effort
       </button>
+      {authProvider?.connections.map((connection) => (
+        <button key={connection.id} type="button" onClick={() => authProvider.onChange(connection)}>
+          Authenticate with {connection.providerName} · {connection.label}
+        </button>
+      ))}
       <button type="button" onClick={() => onModelChange("openai/gpt-5.4")}>
         Switch model to GPT-5.4
       </button>
@@ -301,6 +316,7 @@ beforeEach(() => {
   mocks.requireTeamOnCreate = false;
   mocks.setActiveTeam.mockReset();
   mocks.routerPush.mockReset();
+  mocks.toast.mockReset();
   mocks.toastError.mockReset();
   mocks.mutateMock.mockReset();
   mocks.skillResolutionPreview.mockReset().mockImplementation(() => ({

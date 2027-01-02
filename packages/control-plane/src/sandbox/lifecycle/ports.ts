@@ -8,6 +8,8 @@ export interface SandboxGeneration {
 export type SandboxCheckpointOutcome =
   | { outcome: "saved"; imageId: string; sourceStopped: boolean }
   | { outcome: "held" }
+  /** The provider provably never received the request: no capture is running. */
+  | { outcome: "failed"; error: string }
   | { outcome: "unknown" };
 
 /**
@@ -54,6 +56,26 @@ export interface SandboxReadiness {
 export interface SandboxCancellation {
   cancelSandbox(): Promise<void>;
   preserveForArchive(): Promise<void>;
+}
+
+/**
+ * A session's answer about a stopped sandbox it was asked to let go of.
+ *
+ * - `expired`: its retention ended, and the session has forgotten it.
+ * - `unreferenced`: nothing in the session refers to it.
+ * - `retained`: it is still within its retention.
+ * - `in_use`: the session has work, or an unfinished operation on it.
+ *
+ * Only after the first two may the caller delete it.
+ */
+export type SandboxExpiryOutcome = "expired" | "unreferenced" | "retained" | "in_use";
+
+export interface SandboxExpiry {
+  /**
+   * Decides and applies in one synchronous step, so no prompt can be admitted
+   * against a sandbox the session has given up.
+   */
+  expireStoppedSandbox(providerObjectId: string): SandboxExpiryOutcome;
 }
 
 /** Transport attachment reports facts without granting ordinary command readiness. */
